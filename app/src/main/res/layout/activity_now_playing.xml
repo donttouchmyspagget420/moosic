@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/nowPlayingRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -21,7 +22,7 @@
             android:contentDescription="Back"
             android:padding="12dp"
             android:src="@android:drawable/ic_media_previous"
-            android:tint="@color/text_primary" />
+            app:tint="@color/text_primary" />
 
         <TextView
             android:layout_width="wrap_content"
@@ -116,7 +117,7 @@
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="Previous track"
             android:src="@android:drawable/ic_media_previous"
-            android:tint="@color/text_primary" />
+            app:tint="@color/text_primary" />
 
         <ImageButton
             android:id="@+id/fullPlay"
@@ -126,7 +127,7 @@
             android:background="@drawable/round_purple"
             android:contentDescription="Play or pause"
             android:src="@android:drawable/ic_media_play"
-            android:tint="@color/text_primary" />
+            app:tint="@color/text_primary" />
 
         <ImageButton
             android:id="@+id/fullNext"
@@ -135,6 +136,6 @@
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="Next track"
             android:src="@android:drawable/ic_media_next"
-            android:tint="@color/text_primary" />
+            app:tint="@color/text_primary" />
     </LinearLayout>
 </LinearLayout>

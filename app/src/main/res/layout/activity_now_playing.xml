@@ -1,1 +1,140 @@
-<?xml version="1.0" encoding="utf-8"?><LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/background" android:gravity="center_horizontal" android:orientation="vertical" android:padding="28dp"><TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="NOW PLAYING" android:textColor="@color/text_muted" android:textSize="13sp"/><ImageView android:layout_width="match_parent" android:layout_height="320dp" android:layout_marginTop="34dp" android:background="@drawable/round_purple" android:contentDescription="Album artwork" android:padding="76dp" android:src="@drawable/ic_music_logo" android:tint="@color/text_primary"/><TextView android:id="@+id/fullTitle" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="30dp" android:text="Playing from your library" android:textColor="@color/text_primary" android:textSize="24sp" android:textStyle="bold"/><TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:text="moosic" android:textColor="@color/text_muted"/><LinearLayout android:layout_width="match_parent" android:layout_height="70dp" android:layout_marginTop="32dp" android:gravity="center"><ImageButton android:id="@+id/fullPrevious" android:layout_width="64dp" android:layout_height="64dp" android:background="@android:color/transparent" android:contentDescription="Previous" android:src="@android:drawable/ic_media_previous" android:tint="@color/text_primary"/><ImageButton android:id="@+id/fullPlay" android:layout_width="78dp" android:layout_height="70dp" android:background="@drawable/round_purple" android:contentDescription="Play pause" android:src="@android:drawable/ic_media_play" android:tint="@color/text_primary"/><ImageButton android:id="@+id/fullNext" android:layout_width="64dp" android:layout_height="64dp" android:background="@android:color/transparent" android:contentDescription="Next" android:src="@android:drawable/ic_media_next" android:tint="@color/text_primary"/></LinearLayout></LinearLayout>
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/nowPlayingRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/background"
+    android:orientation="vertical"
+    android:paddingHorizontal="24dp"
+    android:paddingBottom="20dp">
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="54dp"
+        android:layout_marginTop="8dp">
+
+        <ImageButton
+            android:id="@+id/fullBack"
+            android:layout_width="48dp"
+            android:layout_height="match_parent"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Back"
+            android:padding="12dp"
+            android:src="@android:drawable/ic_media_previous"
+            android:tint="@color/text_primary" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:layout_gravity="center"
+            android:gravity="center"
+            android:letterSpacing="0.16"
+            android:text="NOW PLAYING"
+            android:textColor="@color/text_muted"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+    </FrameLayout>
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="16dp"
+        android:layout_weight="1"
+        android:background="@drawable/round_surface">
+
+        <ImageView
+            android:layout_width="164dp"
+            android:layout_height="164dp"
+            android:layout_gravity="center"
+            android:background="@drawable/round_purple"
+            android:contentDescription="Moosic album art"
+            android:padding="42dp"
+            android:src="@drawable/ic_music_logo" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|center_horizontal"
+            android:layout_marginBottom="19dp"
+            android:letterSpacing="0.18"
+            android:text="MOOSIC PLAYER"
+            android:textColor="@color/text_muted"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+    </FrameLayout>
+
+    <TextView
+        android:id="@+id/fullTitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="23dp"
+        android:ellipsize="end"
+        android:maxLines="2"
+        android:text="Nothing playing"
+        android:textColor="@color/text_primary"
+        android:textSize="25sp"
+        android:textStyle="bold" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="5dp"
+        android:gravity="center_vertical">
+
+        <TextView
+            android:id="@+id/fullArtist"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="Choose a track from your library"
+            android:textColor="@color/text_muted"
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/fullStatus"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:text="Ready"
+            android:textColor="@color/purple"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="84dp"
+        android:layout_marginTop="19dp"
+        android:gravity="center"
+        android:orientation="horizontal">
+
+        <ImageButton
+            android:id="@+id/fullPrevious"
+            android:layout_width="64dp"
+            android:layout_height="64dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Previous track"
+            android:src="@android:drawable/ic_media_previous"
+            android:tint="@color/text_primary" />
+
+        <ImageButton
+            android:id="@+id/fullPlay"
+            android:layout_width="76dp"
+            android:layout_height="76dp"
+            android:layout_marginHorizontal="28dp"
+            android:background="@drawable/round_purple"
+            android:contentDescription="Play or pause"
+            android:src="@android:drawable/ic_media_play"
+            android:tint="@color/text_primary" />
+
+        <ImageButton
+            android:id="@+id/fullNext"
+            android:layout_width="64dp"
+            android:layout_height="64dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Next track"
+            android:src="@android:drawable/ic_media_next"
+            android:tint="@color/text_primary" />
+    </LinearLayout>
+</LinearLayout>

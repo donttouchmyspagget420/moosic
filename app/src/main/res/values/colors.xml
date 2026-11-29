@@ -1,1 +1,11 @@
-<?xml version="1.0" encoding="utf-8"?><resources><color name="background">#12111A</color><color name="surface">#201D2D</color><color name="purple">#8B5CF6</color><color name="purple_dark">#5E3DAD</color><color name="text_primary">#F7F5FF</color><color name="text_muted">#AAA4BC</color></resources>
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="background">#100F16</color>
+    <color name="surface">#1B1924</color>
+    <color name="surface_elevated">#24212F</color>
+    <color name="border">#34303F</color>
+    <color name="purple">#A88BFF</color>
+    <color name="purple_dark">#7656D6</color>
+    <color name="text_primary">#F8F6FF</color>
+    <color name="text_muted">#AAA5B5</color>
+</resources>

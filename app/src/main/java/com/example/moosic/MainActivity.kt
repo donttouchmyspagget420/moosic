@@ -1,16 +1,24 @@
 package com.example.moosic
 
 import android.Manifest
-import android.content.*
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.net.Uri
-import android.provider.DocumentsContract
 import android.os.Build
 import android.os.Bundle
+import android.provider.DocumentsContract
+import android.text.SpannableString
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
+import android.widget.ImageButton
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -28,39 +36,345 @@ import com.example.moosic.player.PlayerService
 import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
- private val library=mutableListOf<Song>(); private val visibleLibrary=mutableListOf<Song>(); private val onlineSongs=mutableListOf<Song>()
- private lateinit var libraryAdapter:SongAdapter; private lateinit var onlineAdapter:SongAdapter; private lateinit var playlists:PlaylistStore; private val worker=Executors.newSingleThreadExecutor()
- private val folderPicker=registerForActivityResult(ActivityResultContracts.OpenDocumentTree()){it?.let(::loadFolder)}
- override fun onCreate(state:Bundle?){super.onCreate(state);setContentView(R.layout.activity_main)
-  if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),7)
-  ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.main)){v,i->val s=i.getInsets(WindowInsetsCompat.Type.systemBars());v.setPadding(s.left,s.top,s.right,s.bottom);i}
-  playlists=PlaylistStore(this);libraryAdapter=SongAdapter(visibleLibrary,::playLocal,::addToPlaylist);onlineAdapter=SongAdapter(onlineSongs,::downloadOnline){}
-  findViewById<RecyclerView>(R.id.libraryList).apply{layoutManager=LinearLayoutManager(this@MainActivity);adapter=libraryAdapter};findViewById<RecyclerView>(R.id.onlineList).apply{layoutManager=LinearLayoutManager(this@MainActivity);adapter=onlineAdapter}
-  findViewById<View>(R.id.pickFolder).setOnClickListener{folderPicker.launch(null)};findViewById<View>(R.id.settingsFolder).setOnClickListener{folderPicker.launch(null)}
-  findViewById<View>(R.id.navLibrary).setOnClickListener{showPanel(R.id.libraryPanel)};findViewById<View>(R.id.navSearch).setOnClickListener{showPanel(R.id.searchPanel)};findViewById<View>(R.id.navSettings).setOnClickListener{showPanel(R.id.settingsPanel)};findViewById<View>(R.id.nowPlaying).setOnClickListener{startActivity(Intent(this,NowPlayingActivity::class.java))}
-  findViewById<View>(R.id.bnavLibrary).setOnClickListener{showPanel(R.id.libraryPanel)};findViewById<View>(R.id.bnavSearch).setOnClickListener{showPanel(R.id.searchPanel)};findViewById<View>(R.id.bnavSettings).setOnClickListener{showPanel(R.id.settingsPanel)}
-  findViewById<View>(R.id.showPlaylists).setOnClickListener{showPlaylistPicker()};findViewById<View>(R.id.shuffle).setOnClickListener{shuffle()}
-  findViewById<View>(R.id.searchButton).setOnClickListener{searchOnline(findViewById<EditText>(R.id.search).text.toString())};findViewById<EditText>(R.id.search).setOnEditorActionListener{v,id,_->if(id==EditorInfo.IME_ACTION_SEARCH){searchOnline(v.text.toString());true}else false}
-  findViewById<View>(R.id.playPause).setOnClickListener{command(PlayerService.ACTION_TOGGLE)};findViewById<View>(R.id.previous).setOnClickListener{command(PlayerService.ACTION_PREVIOUS)};findViewById<View>(R.id.next).setOnClickListener{command(PlayerService.ACTION_NEXT)}
-  getSharedPreferences("library",MODE_PRIVATE).getString("tree",null)?.let{loadFolder(Uri.parse(it))}
- }
- private fun showPanel(id:Int){listOf(R.id.libraryPanel,R.id.searchPanel,R.id.settingsPanel).forEach{findViewById<View>(it).visibility=if(it==id)View.VISIBLE else View.GONE}}
- private fun loadFolder(uri:Uri){runCatching{contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)};findViewById<TextView>(R.id.librarySubtitle).text="Scanning your folder…";worker.execute{val found=runCatching{LibraryScanner.scan(contentResolver,uri)}.getOrDefault(emptyList());runOnUiThread{library.clear();library.addAll(found);visibleLibrary.clear();visibleLibrary.addAll(found);libraryAdapter.notifyDataSetChanged();getSharedPreferences("library",MODE_PRIVATE).edit().putString("tree",uri.toString()).apply();findViewById<TextView>(R.id.librarySubtitle).text="${found.size} tracks ready to play"}}}
- private fun playLocal(song:Song){val at=visibleLibrary.indexOf(song);if(at<0)return;val intent=Intent(this,PlayerService::class.java).setAction(PlayerService.ACTION_PLAY).putStringArrayListExtra(PlayerService.EXTRA_URIS,ArrayList(visibleLibrary.map{it.uri.toString()})).putStringArrayListExtra(PlayerService.EXTRA_TITLES,ArrayList(visibleLibrary.map{it.title})).putStringArrayListExtra(PlayerService.EXTRA_ARTISTS,ArrayList(visibleLibrary.map{it.artist})).putExtra(PlayerService.EXTRA_INDEX,at);if(Build.VERSION.SDK_INT>=Build.VERSION_CODES.O)startForegroundService(intent)else startService(intent);findViewById<TextView>(R.id.nowTitle).text=song.title;findViewById<TextView>(R.id.nowArtist).text="Loading…"}
- private fun shuffle(){if(visibleLibrary.isEmpty()){Toast.makeText(this,"Your library is empty",Toast.LENGTH_SHORT).show();return};visibleLibrary.shuffle();libraryAdapter.notifyDataSetChanged();playLocal(visibleLibrary.first())}
- private fun searchOnline(query:String){if(query.isBlank())return;findViewById<TextView>(R.id.searchSubtitle).text="Searching YouTube…";worker.execute{val result=runCatching{OnlineClient.search(query)};runOnUiThread{result.onSuccess{tracks->onlineSongs.clear();onlineSongs.addAll(tracks.map{Song(Uri.parse(it.url),it.title,it.channel)});onlineAdapter.notifyDataSetChanged();findViewById<TextView>(R.id.searchSubtitle).text=if(tracks.isEmpty())"No results. Try a more specific search." else "${tracks.size} results · tap one to download"}.onFailure{findViewById<TextView>(R.id.searchSubtitle).text="Search failed: ${it.message ?: "unknown error"}"}}}}
- private fun downloadOnline(song:Song){val tree=getSharedPreferences("library",MODE_PRIVATE).getString("tree",null);if(tree==null){Toast.makeText(this,"Choose a music folder first",Toast.LENGTH_LONG).show();showPanel(R.id.settingsPanel);return};Toast.makeText(this,"Downloading ${song.title}",Toast.LENGTH_SHORT).show();worker.execute{val result=runCatching{OnlineClient.download(this,Uri.parse(tree),song.uri.toString())};runOnUiThread{Toast.makeText(this,if(result.isSuccess)"Saved ${result.getOrNull()} to your music folder" else "Download failed: ${result.exceptionOrNull()?.message}",Toast.LENGTH_LONG).show();if(result.isSuccess)loadFolder(Uri.parse(tree))}}}
- private fun addToPlaylist(song:Song){val input=EditText(this);input.hint="Playlist name";AlertDialog.Builder(this).setTitle(song.title).setView(input).setPositiveButton("Add to playlist"){_,_->playlists.add(input.text.toString(),song)}.setNeutralButton("Delete track"){_,_->deleteTrack(song)}.setNegativeButton("Cancel",null).show()}
- private fun deleteTrack(song:Song){AlertDialog.Builder(this).setTitle("Delete this track?").setMessage(song.title).setPositiveButton("Delete"){_,_->worker.execute{val ok=runCatching{DocumentsContract.deleteDocument(contentResolver,song.uri)}.getOrDefault(false);runOnUiThread{if(ok){library.remove(song);visibleLibrary.remove(song);libraryAdapter.notifyDataSetChanged();Toast.makeText(this,"Track deleted",Toast.LENGTH_SHORT).show()}else Toast.makeText(this,"Could not delete this track",Toast.LENGTH_LONG).show()}}}.setNegativeButton("Cancel",null).show()}
- private fun showPlaylistPicker(){val names=playlists.names();if(names.isEmpty()){Toast.makeText(this,"Long press a track to make a playlist",Toast.LENGTH_LONG).show();return};AlertDialog.Builder(this).setTitle("Playlists").setItems(names.toTypedArray()){_,i->val tracks=playlists.songs(names[i],library);visibleLibrary.clear();visibleLibrary.addAll(tracks);libraryAdapter.notifyDataSetChanged();findViewById<TextView>(R.id.librarySubtitle).text="${names[i]} · ${tracks.size} tracks"}.show()}
- private fun command(action:String){startService(Intent(this,PlayerService::class.java).setAction(action))}
- private val receiver=object:BroadcastReceiver(){override fun onReceive(c:Context?,i:Intent?){findViewById<TextView>(R.id.nowTitle).text=i?.getStringExtra("title")?:"Nothing playing";findViewById<TextView>(R.id.nowArtist).text=i?.getStringExtra("status")?:"Select a track from your library";findViewById<android.widget.ImageButton>(R.id.playPause).setImageResource(if(i?.getBooleanExtra("playing",false)==true)android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play)}}
- override fun onStart(){super.onStart();registerReceiver(receiver,IntentFilter(PlayerService.ACTION_STATE),Context.RECEIVER_NOT_EXPORTED)}
- override fun onStop(){unregisterReceiver(receiver);super.onStop()}
+    private val library = mutableListOf<Song>()
+    private val visibleLibrary = mutableListOf<Song>()
+    private val onlineSongs = mutableListOf<Song>()
+    private lateinit var libraryAdapter: SongAdapter
+    private lateinit var onlineAdapter: SongAdapter
+    private lateinit var playlists: PlaylistStore
+    private val worker = Executors.newSingleThreadExecutor()
+
+    private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) {
+        it?.let(::loadFolder)
+    }
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        setContentView(R.layout.activity_main)
+
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 7)
+        }
+
+        val root = findViewById<View>(R.id.main)
+        val initialLeft = root.paddingLeft
+        val initialTop = root.paddingTop
+        val initialRight = root.paddingRight
+        val initialBottom = root.paddingBottom
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            view.setPadding(
+                initialLeft + systemBars.left,
+                initialTop + systemBars.top,
+                initialRight + systemBars.right,
+                initialBottom + systemBars.bottom
+            )
+            insets
+        }
+
+        playlists = PlaylistStore(this)
+        libraryAdapter = SongAdapter(visibleLibrary, ::playLocal, ::addToPlaylist)
+        onlineAdapter = SongAdapter(onlineSongs, ::downloadOnline) {}
+        findViewById<RecyclerView>(R.id.libraryList).apply {
+            layoutManager = LinearLayoutManager(this@MainActivity)
+            adapter = libraryAdapter
+        }
+        findViewById<RecyclerView>(R.id.onlineList).apply {
+            layoutManager = LinearLayoutManager(this@MainActivity)
+            adapter = onlineAdapter
+        }
+
+        findViewById<View>(R.id.pickFolder).setOnClickListener { folderPicker.launch(null) }
+        findViewById<View>(R.id.settingsFolder).setOnClickListener { folderPicker.launch(null) }
+        findViewById<View>(R.id.nowPlaying).setOnClickListener {
+            startActivity(Intent(this, NowPlayingActivity::class.java))
+        }
+        findViewById<View>(R.id.bnavLibrary).setOnClickListener { showPanel(R.id.libraryPanel) }
+        findViewById<View>(R.id.bnavSearch).setOnClickListener { showPanel(R.id.searchPanel) }
+        findViewById<View>(R.id.bnavSettings).setOnClickListener { showPanel(R.id.settingsPanel) }
+        findViewById<View>(R.id.showPlaylists).setOnClickListener { showPlaylistPicker() }
+        findViewById<View>(R.id.shuffle).setOnClickListener { shuffle() }
+        findViewById<View>(R.id.searchButton).setOnClickListener {
+            searchOnline(findViewById<EditText>(R.id.search).text.toString())
+        }
+        findViewById<EditText>(R.id.search).setOnEditorActionListener { field, action, _ ->
+            if (action == EditorInfo.IME_ACTION_SEARCH) {
+                searchOnline(field.text.toString())
+                true
+            } else false
+        }
+        findViewById<View>(R.id.playPause).setOnClickListener { command(PlayerService.ACTION_TOGGLE) }
+        findViewById<View>(R.id.previous).setOnClickListener { command(PlayerService.ACTION_PREVIOUS) }
+        findViewById<View>(R.id.next).setOnClickListener { command(PlayerService.ACTION_NEXT) }
+
+        showPanel(R.id.libraryPanel)
+        getSharedPreferences("library", MODE_PRIVATE).getString("tree", null)?.let {
+            loadFolder(Uri.parse(it))
+        }
+    }
+
+    private fun showPanel(id: Int) {
+        listOf(R.id.libraryPanel, R.id.searchPanel, R.id.settingsPanel).forEach { panel ->
+            findViewById<View>(panel).visibility = if (panel == id) View.VISIBLE else View.GONE
+        }
+        val selected = resources.getColor(R.color.purple, theme)
+        val unselected = resources.getColor(R.color.text_muted, theme)
+        listOf(
+            R.id.bnavLibrary to R.id.libraryPanel,
+            R.id.bnavSearch to R.id.searchPanel,
+            R.id.bnavSettings to R.id.settingsPanel
+        ).forEach { (buttonId, panelId) ->
+            val button = findViewById<TextView>(buttonId)
+            val color = if (panelId == id) selected else unselected
+            button.setTextColor(color)
+            button.compoundDrawableTintList = ColorStateList.valueOf(color)
+        }
+    }
+
+    private fun loadFolder(uri: Uri) {
+        runCatching {
+            contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+        }
+        findViewById<TextView>(R.id.librarySubtitle).text = "Scanning your folder…"
+        worker.execute {
+            val found = runCatching { LibraryScanner.scan(contentResolver, uri) }.getOrDefault(emptyList())
+            runOnUiThread {
+                library.clear()
+                library.addAll(found)
+                visibleLibrary.clear()
+                visibleLibrary.addAll(found)
+                libraryAdapter.notifyDataSetChanged()
+                findViewById<View>(R.id.libraryEmpty).visibility = if (found.isEmpty()) View.VISIBLE else View.GONE
+                getSharedPreferences("library", MODE_PRIVATE).edit().putString("tree", uri.toString()).apply()
+                findViewById<TextView>(R.id.librarySubtitle).text =
+                    if (found.isEmpty()) "No tracks found in this folder" else "${found.size} tracks ready to play"
+            }
+        }
+    }
+
+    private fun playLocal(song: Song) {
+        val at = visibleLibrary.indexOf(song)
+        if (at < 0) return
+        val intent = Intent(this, PlayerService::class.java)
+            .setAction(PlayerService.ACTION_PLAY)
+            .putStringArrayListExtra(PlayerService.EXTRA_URIS, ArrayList(visibleLibrary.map { it.uri.toString() }))
+            .putStringArrayListExtra(PlayerService.EXTRA_TITLES, ArrayList(visibleLibrary.map { it.title }))
+            .putStringArrayListExtra(PlayerService.EXTRA_ARTISTS, ArrayList(visibleLibrary.map { it.artist }))
+            .putExtra(PlayerService.EXTRA_INDEX, at)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
+        findViewById<TextView>(R.id.nowTitle).text = song.title
+        findViewById<TextView>(R.id.nowArtist).text = "Loading…"
+    }
+
+    private fun shuffle() {
+        if (visibleLibrary.isEmpty()) {
+            Toast.makeText(this, "Your library is empty", Toast.LENGTH_SHORT).show()
+            return
+        }
+        visibleLibrary.shuffle()
+        libraryAdapter.notifyDataSetChanged()
+        playLocal(visibleLibrary.first())
+    }
+
+    private fun searchOnline(query: String) {
+        if (query.isBlank()) return
+        findViewById<TextView>(R.id.searchSubtitle).text = "Searching YouTube…"
+        worker.execute {
+            val result = runCatching { OnlineClient.search(query) }
+            runOnUiThread {
+                result.onSuccess { tracks ->
+                    onlineSongs.clear()
+                    onlineSongs.addAll(tracks.map { Song(Uri.parse(it.url), it.title, it.channel) })
+                    onlineAdapter.notifyDataSetChanged()
+                    findViewById<TextView>(R.id.searchSubtitle).text = if (tracks.isEmpty()) {
+                        "No results. Try a more specific search."
+                    } else {
+                        "${tracks.size} results · tap one to download"
+                    }
+                }.onFailure {
+                    findViewById<TextView>(R.id.searchSubtitle).text = "Search failed: ${it.message ?: "unknown error"}"
+                }
+            }
+        }
+    }
+
+    private fun downloadOnline(song: Song) {
+        val tree = getSharedPreferences("library", MODE_PRIVATE).getString("tree", null)
+        if (tree == null) {
+            Toast.makeText(this, "Choose a music folder first", Toast.LENGTH_LONG).show()
+            showPanel(R.id.settingsPanel)
+            return
+        }
+        Toast.makeText(this, "Downloading ${song.title}", Toast.LENGTH_SHORT).show()
+        worker.execute {
+            val result = runCatching { OnlineClient.download(this, Uri.parse(tree), song.uri.toString()) }
+            runOnUiThread {
+                Toast.makeText(
+                    this,
+                    if (result.isSuccess) "Saved ${result.getOrNull()} to your music folder"
+                    else "Download failed: ${result.exceptionOrNull()?.message}",
+                    Toast.LENGTH_LONG
+                ).show()
+                if (result.isSuccess) loadFolder(Uri.parse(tree))
+            }
+        }
+    }
+
+    private fun addToPlaylist(song: Song) {
+        val input = EditText(this).apply { hint = "Playlist name" }
+        AlertDialog.Builder(this)
+            .setTitle(song.title)
+            .setView(input)
+            .setPositiveButton("Add to playlist") { _, _ -> playlists.add(input.text.toString(), song) }
+            .setNeutralButton("Delete track") { _, _ -> deleteTrack(song) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun deleteTrack(song: Song) {
+        AlertDialog.Builder(this)
+            .setTitle("Delete this track?")
+            .setMessage(song.title)
+            .setPositiveButton("Delete") { _, _ ->
+                worker.execute {
+                    val deleted = runCatching { DocumentsContract.deleteDocument(contentResolver, song.uri) }
+                        .getOrDefault(false)
+                    runOnUiThread {
+                        if (deleted) {
+                            library.remove(song)
+                            visibleLibrary.remove(song)
+                            libraryAdapter.notifyDataSetChanged()
+                            findViewById<View>(R.id.libraryEmpty).visibility =
+                                if (visibleLibrary.isEmpty()) View.VISIBLE else View.GONE
+                            Toast.makeText(this, "Track deleted", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(this, "Could not delete this track", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showPlaylistPicker() {
+        val names = playlists.names()
+        if (names.isEmpty()) {
+            Toast.makeText(this, "Long press a track to make a playlist", Toast.LENGTH_LONG).show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Playlists")
+            .setItems(names.toTypedArray()) { _, index ->
+                val tracks = playlists.songs(names[index], library)
+                visibleLibrary.clear()
+                visibleLibrary.addAll(tracks)
+                libraryAdapter.notifyDataSetChanged()
+                findViewById<View>(R.id.libraryEmpty).visibility = if (tracks.isEmpty()) View.VISIBLE else View.GONE
+                findViewById<TextView>(R.id.librarySubtitle).text = "${names[index]} · ${tracks.size} tracks"
+            }
+            .show()
+    }
+
+    private fun command(action: String) {
+        startService(Intent(this, PlayerService::class.java).setAction(action))
+    }
+
+    private fun renderPlayerState(title: String, artist: String, status: String, playing: Boolean, preparing: Boolean) {
+        findViewById<TextView>(R.id.nowTitle).text = title
+        findViewById<TextView>(R.id.nowArtist).text = when {
+            status.startsWith("Can't") -> status
+            preparing -> "Loading…"
+            else -> artist
+        }
+        findViewById<ImageButton>(R.id.playPause).setImageResource(
+            if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
+        )
+    }
+
+    private fun restorePlayerState() {
+        val state = getSharedPreferences("player", MODE_PRIVATE)
+        renderPlayerState(
+            state.getString("title", "Nothing playing") ?: "Nothing playing",
+            state.getString("artist", "Choose a track to begin") ?: "Choose a track to begin",
+            state.getString("status", "Ready") ?: "Ready",
+            state.getBoolean("playing", false),
+            state.getBoolean("preparing", false)
+        )
+    }
+
+    private val receiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val title = intent?.getStringExtra("title") ?: "Nothing playing"
+            val artist = intent?.getStringExtra("artist") ?: "Your music"
+            val status = intent?.getStringExtra("status") ?: "Ready"
+            val playing = intent?.getBooleanExtra("playing", false) == true
+            val preparing = intent?.getBooleanExtra("preparing", false) == true
+            getSharedPreferences("player", MODE_PRIVATE).edit()
+                .putString("title", title)
+                .putString("artist", artist)
+                .putString("status", status)
+                .putBoolean("playing", playing)
+                .putBoolean("preparing", preparing)
+                .apply()
+            renderPlayerState(title, artist, status, playing, preparing)
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        val filter = IntentFilter(PlayerService.ACTION_STATE)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        else registerReceiver(receiver, filter)
+        restorePlayerState()
+    }
+
+    override fun onStop() {
+        unregisterReceiver(receiver)
+        super.onStop()
+    }
 }
-private class SongAdapter(private val items:List<Song>,private val click:(Song)->Unit,private val hold:(Song)->Unit):RecyclerView.Adapter<SongAdapter.Holder>(){
- class Holder(v:TextView):RecyclerView.ViewHolder(v)
- override fun onCreateViewHolder(p:ViewGroup,t:Int)=Holder(TextView(p.context).apply{setTextColor(resources.getColor(R.color.text_primary,null));textSize=16f;setLineSpacing(4f,1f);setPadding(18,24,18,24);compoundDrawablePadding=16;setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_music_logo,0,0,0);layoutParams=RecyclerView.LayoutParams(-1,-2).apply{bottomMargin=10};setBackgroundResource(R.drawable.track_card)})
- override fun getItemCount()=items.size
- override fun onBindViewHolder(h:Holder,p:Int){val s=items[p];(h.itemView as TextView).text="${s.title}\n${s.artist}";h.itemView.setOnClickListener{click(s)};h.itemView.setOnLongClickListener{hold(s);true}}
+
+private class SongAdapter(
+    private val items: List<Song>,
+    private val click: (Song) -> Unit,
+    private val hold: (Song) -> Unit
+) : RecyclerView.Adapter<SongAdapter.Holder>() {
+    class Holder(view: TextView) : RecyclerView.ViewHolder(view)
+
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
+        val density = parent.resources.displayMetrics.density
+        fun dp(value: Int) = (value * density).toInt()
+        val title = TextView(parent.context).apply {
+            setTextColor(resources.getColor(R.color.text_primary, null))
+            textSize = 15f
+            setLineSpacing(dp(3).toFloat(), 1f)
+            setPadding(dp(16), dp(15), dp(16), dp(15))
+            compoundDrawablePadding = dp(13)
+            setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_music_logo, 0, 0, 0)
+            compoundDrawableTintList = ColorStateList.valueOf(resources.getColor(R.color.purple, null))
+            layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { bottomMargin = dp(9) }
+            setBackgroundResource(R.drawable.track_card)
+        }
+        return Holder(title)
+    }
+
+    override fun getItemCount() = items.size
+
+    override fun onBindViewHolder(holder: Holder, position: Int) {
+        val song = items[position]
+        val label = SpannableString("${song.title}\n${song.artist}")
+        val artistStart = song.title.length + 1
+        label.setSpan(ForegroundColorSpan(holder.itemView.resources.getColor(R.color.text_muted, null)), artistStart, label.length, 0)
+        label.setSpan(RelativeSizeSpan(0.84f), artistStart, label.length, 0)
+        (holder.itemView as TextView).text = label
+        holder.itemView.setOnClickListener { click(song) }
+        holder.itemView.setOnLongClickListener { hold(song); true }
+    }
 }

@@ -1,6 +1,9 @@
 package com.example.moosic
 
 import android.content.Intent
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.IntentFilter
@@ -30,6 +33,7 @@ class MainActivity : AppCompatActivity() {
  private val songs=mutableListOf<Song>(); private val library=mutableListOf<Song>(); private lateinit var adapter: SongAdapter; private val worker=Executors.newSingleThreadExecutor(); private lateinit var playlists:PlaylistStore; private var onlineMode=false
  private val folderPicker=registerForActivityResult(ActivityResultContracts.OpenDocumentTree()){ it?.let(::loadFolder) }
  override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); setContentView(R.layout.activity_main)
+  if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),7)
   ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.main)){v,i->val s=i.getInsets(WindowInsetsCompat.Type.systemBars());v.setPadding(s.left,s.top,s.right,s.bottom);i}
   playlists=PlaylistStore(this);adapter=SongAdapter(songs,{ play(it) }){addToPlaylist(it)}; findViewById<RecyclerView>(R.id.songList).apply{layoutManager=LinearLayoutManager(this@MainActivity);adapter=this@MainActivity.adapter}
   findViewById<View>(R.id.pickFolder).setOnClickListener{folderPicker.launch(null)}

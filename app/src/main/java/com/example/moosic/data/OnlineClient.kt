@@ -1,33 +1,114 @@
 package com.example.moosic.data
 
-import android.os.Environment
 import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import java.io.File
+import java.util.UUID
 import org.json.JSONObject
 
-data class OnlineTrack(val id:String,val title:String,val channel:String)
+data class OnlineTrack(val id: String, val title: String, val channel: String, val url: String)
 
 /** Embedded yt-dlp facade. Calls must be made from a worker thread. */
 object OnlineClient {
- fun search(query:String):List<OnlineTrack>{
-  val request=YoutubeDLRequest("ytsearch10:$query").addOption("--flat-playlist").addOption("--dump-json")
-  val output=YoutubeDL.getInstance().execute(request).out
-  return output.lineSequence().mapNotNull { line -> runCatching { JSONObject(line) }.getOrNull()?.let { json ->
-   val id=json.optString("id"); if(id.isBlank()) null else OnlineTrack(id,json.optString("title","Unknown title"),json.optString("uploader",json.optString("channel","YouTube")))
-  } }.toList()
- }
- fun download(context:Context,tree:Uri,id:String):String{
-  val destination=File(context.getExternalFilesDir("downloads"),"yt-dlp").apply{mkdirs()}
-  val started=System.currentTimeMillis()
-  val request=YoutubeDLRequest("https://www.youtube.com/watch?v=$id").addOption("-x").addOption("--audio-format","mp3").addOption("-o",File(destination,"%(title)s.%(ext)s").absolutePath)
-  YoutubeDL.getInstance().execute(request,"download-$id")
-  val source=destination.listFiles()?.filter{it.isFile&&it.lastModified()>=started-2_000}?.maxByOrNull{it.lastModified()} ?: error("yt-dlp finished without an audio file")
-  val target=DocumentsContract.createDocument(context.contentResolver,tree,"audio/mpeg",source.name) ?: error("Could not create destination file")
-  context.contentResolver.openOutputStream(target)?.use{out->source.inputStream().use{it.copyTo(out)}} ?: error("Could not write destination file")
-  source.delete();return source.name
- }
+    fun search(query: String): List<OnlineTrack> {
+        val request = YoutubeDLRequest("ytsearch10:${query.trim()}")
+            .addOption("--flat-playlist")
+            .addOption("--dump-json")
+        val output = YoutubeDL.getInstance().execute(request).out
+
+        return output.lineSequence().mapNotNull { line ->
+            runCatching { JSONObject(line) }.getOrNull()?.let { json ->
+                val id = json.optString("id")
+                if (id.isBlank()) null else {
+                    val url = json.optString("webpage_url").takeIf(String::isNotBlank)
+                        ?: "https://www.youtube.com/watch?v=$id"
+                    OnlineTrack(
+                        id = id,
+                        title = json.optString("title", "Unknown title"),
+                        channel = json.optString("uploader", json.optString("channel", "YouTube")),
+                        url = url
+                    )
+                }
+            }
+        }.toList()
+    }
+
+    fun download(context: Context, tree: Uri, input: String): String {
+        val url = normalizeVideoUrl(input)
+        val workDirectory = File(context.getExternalFilesDir("downloads") ?: context.filesDir,
+            "yt-dlp-${UUID.randomUUID()}").apply {
+            check(mkdirs() || isDirectory) { "Could not prepare a temporary download folder" }
+        }
+        val outputTemplate = File(workDirectory, "%(title).160B-%(id)s.%(ext)s").absolutePath
+
+        try {
+            val request = YoutubeDLRequest(url)
+                .addOption("--no-playlist")
+                .addOption("--no-mtime")
+                .addOption("-x")
+                .addOption("--audio-format", "mp3")
+                .addOption("-o", outputTemplate)
+            YoutubeDL.getInstance().execute(request, "download-${UUID.randomUUID()}")
+
+            val source = workDirectory.listFiles()
+                ?.filter { it.isFile && it.extension.equals("mp3", ignoreCase = true) }
+                ?.maxByOrNull(File::lastModified)
+                ?: error("yt-dlp finished without producing an MP3 file")
+            val rootDocument = DocumentsContract.buildDocumentUriUsingTree(
+                tree,
+                DocumentsContract.getTreeDocumentId(tree)
+            )
+            val target = DocumentsContract.createDocument(
+                context.contentResolver,
+                rootDocument,
+                "audio/mpeg",
+                source.name
+            ) ?: error("Could not create a file in the selected music folder")
+
+            context.contentResolver.openOutputStream(target, "w")?.use { output ->
+                source.inputStream().use { inputStream -> inputStream.copyTo(output) }
+            } ?: error("Could not write the downloaded track")
+
+            return source.name
+        } finally {
+            workDirectory.listFiles()?.forEach(File::delete)
+            workDirectory.delete()
+        }
+    }
+
+    private fun normalizeVideoUrl(input: String): String {
+        val value = input.trim()
+        require(value.isNotEmpty()) { "No video URL was provided" }
+
+        val candidate = when {
+            value.startsWith("youtube:", ignoreCase = true) -> value.substringAfter(':')
+            value.matches(Regex("[A-Za-z0-9_-]{6,}")) -> value
+            else -> null
+        }
+        if (candidate != null) {
+            require(candidate.matches(Regex("[A-Za-z0-9_-]{6,}"))) { "Invalid YouTube video ID" }
+            return "https://www.youtube.com/watch?v=$candidate"
+        }
+
+        val uri = Uri.parse(value)
+        val host = uri.host?.lowercase().orEmpty()
+        require(uri.scheme == "https" && (host == "youtube.com" || host.endsWith(".youtube.com") || host == "youtu.be")) {
+            "Unsupported video URL: $value"
+        }
+
+        val videoId = when {
+            host == "youtu.be" -> uri.lastPathSegment
+            uri.path == "/watch" -> uri.getQueryParameter("v")
+            uri.path?.startsWith("/shorts/") == true -> uri.pathSegments.getOrNull(1)
+            uri.path?.startsWith("/live/") == true -> uri.pathSegments.getOrNull(1)
+            else -> null
+        }
+        require(!videoId.isNullOrBlank() && videoId.matches(Regex("[A-Za-z0-9_-]{6,}"))) {
+            "The YouTube URL does not contain a valid video ID"
+        }
+        return "https://www.youtube.com/watch?v=$videoId"
+    }
 }

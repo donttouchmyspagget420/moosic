@@ -2,13 +2,15 @@
 
 Dark, local-first Android music player written in Kotlin. It plays folders selected by the user, maintains a persistent queue, and uses a foreground media service so music continues while the app is in the background.
 
+See [third-party notices](THIRD_PARTY_NOTICES.md) for the embedded downloader's licence.
+
 ## What it does
 
 - Select and persist access to a music directory; recursively indexes MP3, M4A, AAC, FLAC, OGG, WAV, and Opus files.
 - Search the local library, play a track or whole queue, skip tracks, and shuffle the queue.
 - Create playlists by long-pressing a track and entering a playlist name.
 - Keeps playback alive through a media notification with previous/play-pause/next controls.
-- Searches YouTube and queues an audio download through a personally run `yt-dlp` bridge.
+- Searches YouTube and downloads audio on-device through an embedded `yt-dlp` and FFmpeg runtime.
 
 ## Build
 
@@ -26,19 +28,13 @@ Tap the `+` button, choose a folder, and grant access. Tap a result to play it. 
 
 ## YouTube search and downloads
 
-For safety and portability, the Android app does not bundle or execute a native downloader. It talks to a small `yt-dlp` process that **you** run on a trusted computer or Android terminal.
+`yt-dlp`, its embedded Python runtime, and FFmpeg are packaged in the APK. Tap **Online**, submit a search query, then tap a result to download its audio. Files are saved to `Downloads/Moosic`; choose that directory with the folder picker and rescan after a download completes.
 
-1. Install Python and `yt-dlp`: `python3 -m pip install -U yt-dlp`.
-2. Set a download directory if desired: `export MOOSIC_DOWNLOAD_DIR="$HOME/Music/Moosic"`.
-3. Run `python3 tools/yt_dlp_bridge.py`.
-4. In the app, long-press **Online**, enter `http://YOUR_COMPUTER_LAN_IP:8080`, then tap **Online**.
-5. Enter a query in the search box and submit from the keyboard. Tap a result to queue its download. Rescan the local music folder when it finishes.
-
-The default `http://10.0.2.2:8080` works only for an Android emulator whose host runs the bridge. The bridge has no authentication; bind/run it only on a network you trust. Download only material you are authorized to download and comply with YouTube’s terms and applicable law.
+The initial APK is considerably larger because it contains native runtimes for supported phone architectures. Keep the app updated: YouTube can change its delivery mechanisms, and extractor updates may be required. Download only material you are authorized to download and comply with YouTube’s terms and applicable law.
 
 ## Controls
 
 - **Library** restores the indexed folder view.
 - **Playlists** shows stored playlists; long-press a local track to create/add.
 - **Shuffle** randomizes and starts the visible queue.
-- **Online** switches searches to the yt-dlp bridge; long-press it to configure the bridge address.
+- **Online** switches searches to the embedded yt-dlp search/downloader.

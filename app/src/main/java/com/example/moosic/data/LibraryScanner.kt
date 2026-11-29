@@ -23,6 +23,6 @@ object LibraryScanner {
         }
         val root = DocumentsContract.getTreeDocumentId(tree)
         visit(DocumentsContract.buildChildDocumentsUriUsingTree(tree, root))
-        result.sortedBy { it.title.lowercase() }
+        return result.sortedBy { it.title.lowercase() }
     }
 }

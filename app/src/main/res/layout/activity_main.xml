@@ -206,7 +206,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="3dp"
-                android:text="Find a track"
+                android:text="YouTube Music"
                 android:textColor="@color/text_primary"
                 android:textSize="29sp"
                 android:textStyle="bold" />
@@ -216,7 +216,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="Search YouTube and save audio to your music folder"
+                android:text="Search songs and save audio to your music folder"
                 android:textColor="@color/text_muted"
                 android:textSize="14sp" />
 
@@ -233,7 +233,7 @@
                     android:layout_weight="1"
                     android:background="@drawable/round_surface"
                     android:backgroundTint="@null"
-                    android:hint="Artist, song or album"
+                    android:hint="Track or artist"
                     android:imeOptions="actionSearch"
                     android:inputType="text"
                     android:paddingHorizontal="16dp"

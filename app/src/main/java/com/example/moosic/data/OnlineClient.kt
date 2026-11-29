@@ -14,8 +14,10 @@ data class OnlineTrack(val id: String, val title: String, val channel: String, v
 /** Embedded yt-dlp facade. Calls must be made from a worker thread. */
 object OnlineClient {
     fun search(query: String): List<OnlineTrack> {
-        val request = YoutubeDLRequest("ytsearch10:${query.trim()}")
+        val musicSearchUrl = "https://music.youtube.com/search?q=${Uri.encode(query.trim())}#songs"
+        val request = YoutubeDLRequest(musicSearchUrl)
             .addOption("--flat-playlist")
+            .addOption("--playlist-end", "10")
             .addOption("--dump-json")
         val output = YoutubeDL.getInstance().execute(request).out
 

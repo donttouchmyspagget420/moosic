@@ -40,10 +40,13 @@ class MainActivity : AppCompatActivity() {
     private val library = mutableListOf<Song>()
     private val visibleLibrary = mutableListOf<Song>()
     private val onlineSongs = mutableListOf<Song>()
+    private val localResults = mutableListOf<Song>()
     private lateinit var libraryAdapter: SongAdapter
     private lateinit var onlineAdapter: SongAdapter
+    private lateinit var localAdapter: SongAdapter
     private lateinit var playlists: PlaylistStore
     private val worker = Executors.newSingleThreadExecutor()
+    private var localSearchMode = false
 
     private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) {
         it?.let(::loadFolder)
@@ -78,6 +81,7 @@ class MainActivity : AppCompatActivity() {
         playlists = PlaylistStore(this)
         libraryAdapter = SongAdapter(visibleLibrary, ::playLocal, ::addToPlaylist)
         onlineAdapter = SongAdapter(onlineSongs, ::downloadOnline) {}
+        localAdapter = SongAdapter(localResults, ::playFromSearch, ::addToPlaylist)
         findViewById<RecyclerView>(R.id.libraryList).apply {
             layoutManager = LinearLayoutManager(this@MainActivity)
             adapter = libraryAdapter
@@ -98,11 +102,13 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.showPlaylists).setOnClickListener { showPlaylistPicker() }
         findViewById<View>(R.id.shuffle).setOnClickListener { shuffle() }
         findViewById<View>(R.id.searchButton).setOnClickListener {
-            searchOnline(findViewById<EditText>(R.id.search).text.toString())
+            search(findViewById<EditText>(R.id.search).text.toString())
         }
+        findViewById<View>(R.id.searchMusicMode).setOnClickListener { setSearchMode(local = false) }
+        findViewById<View>(R.id.searchLibraryMode).setOnClickListener { setSearchMode(local = true) }
         findViewById<EditText>(R.id.search).setOnEditorActionListener { field, action, _ ->
             if (action == EditorInfo.IME_ACTION_SEARCH) {
-                searchOnline(field.text.toString())
+                search(field.text.toString())
                 true
             } else false
         }
@@ -110,6 +116,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.previous).setOnClickListener { command(PlayerService.ACTION_PREVIOUS) }
         findViewById<View>(R.id.next).setOnClickListener { command(PlayerService.ACTION_NEXT) }
 
+        setSearchMode(local = false)
         showPanel(R.id.libraryPanel)
         getSharedPreferences("library", MODE_PRIVATE).getString("tree", null)?.let {
             loadFolder(Uri.parse(it))
@@ -134,6 +141,41 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun setSearchMode(local: Boolean) {
+        localSearchMode = local
+        val musicButton = findViewById<TextView>(R.id.searchMusicMode)
+        val libraryButton = findViewById<TextView>(R.id.searchLibraryMode)
+        val selected = resources.getColor(R.color.text_primary, theme)
+        val unselected = resources.getColor(R.color.text_muted, theme)
+
+        musicButton.setBackgroundResource(if (local) R.drawable.round_surface else R.drawable.round_purple)
+        musicButton.setTextColor(if (local) unselected else selected)
+        libraryButton.setBackgroundResource(if (local) R.drawable.round_purple else R.drawable.round_surface)
+        libraryButton.setTextColor(if (local) selected else unselected)
+
+        findViewById<TextView>(R.id.searchTitle).text = if (local) "Your library" else "YouTube Music"
+        findViewById<TextView>(R.id.searchSubtitle).text = if (local) {
+            "Search audio files in your selected music folder"
+        } else {
+            "Search songs and save audio to your music folder"
+        }
+        findViewById<EditText>(R.id.search).hint = if (local) "Track name or file name" else "Track or artist"
+        findViewById<RecyclerView>(R.id.onlineList).adapter = if (local) localAdapter else onlineAdapter
+
+        val query = findViewById<EditText>(R.id.search).text.toString()
+        if (query.isNotBlank()) search(query)
+    }
+
+    private fun search(query: String) {
+        if (query.isBlank() && !localSearchMode) {
+            onlineSongs.clear()
+            onlineAdapter.notifyDataSetChanged()
+            findViewById<TextView>(R.id.searchSubtitle).text = "Enter a track or artist to search YouTube Music"
+            return
+        }
+        if (localSearchMode) searchLocal(query) else searchOnline(query)
+    }
+
     private fun loadFolder(uri: Uri) {
         runCatching {
             contentResolver.takePersistableUriPermission(
@@ -154,6 +196,10 @@ class MainActivity : AppCompatActivity() {
                 getSharedPreferences("library", MODE_PRIVATE).edit().putString("tree", uri.toString()).apply()
                 findViewById<TextView>(R.id.librarySubtitle).text =
                     if (found.isEmpty()) "No tracks found in this folder" else "${found.size} tracks ready to play"
+                if (localSearchMode) {
+                    val query = findViewById<EditText>(R.id.search).text.toString()
+                    if (query.isNotBlank()) searchLocal(query)
+                }
             }
         }
     }
@@ -161,11 +207,21 @@ class MainActivity : AppCompatActivity() {
     private fun playLocal(song: Song) {
         val at = visibleLibrary.indexOf(song)
         if (at < 0) return
+        startQueue(visibleLibrary, at, song)
+    }
+
+    private fun playFromSearch(song: Song) {
+        val at = library.indexOf(song)
+        if (at < 0) return
+        startQueue(library, at, song)
+    }
+
+    private fun startQueue(queue: List<Song>, at: Int, song: Song) {
         val intent = Intent(this, PlayerService::class.java)
             .setAction(PlayerService.ACTION_PLAY)
-            .putStringArrayListExtra(PlayerService.EXTRA_URIS, ArrayList(visibleLibrary.map { it.uri.toString() }))
-            .putStringArrayListExtra(PlayerService.EXTRA_TITLES, ArrayList(visibleLibrary.map { it.title }))
-            .putStringArrayListExtra(PlayerService.EXTRA_ARTISTS, ArrayList(visibleLibrary.map { it.artist }))
+            .putStringArrayListExtra(PlayerService.EXTRA_URIS, ArrayList(queue.map { it.uri.toString() }))
+            .putStringArrayListExtra(PlayerService.EXTRA_TITLES, ArrayList(queue.map { it.title }))
+            .putStringArrayListExtra(PlayerService.EXTRA_ARTISTS, ArrayList(queue.map { it.artist }))
             .putExtra(PlayerService.EXTRA_INDEX, at)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
         findViewById<TextView>(R.id.nowTitle).text = song.title
@@ -184,7 +240,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun searchOnline(query: String) {
         if (query.isBlank()) return
-        findViewById<TextView>(R.id.searchSubtitle).text = "Searching YouTube…"
+        findViewById<TextView>(R.id.searchSubtitle).text = "Searching YouTube Music…"
         worker.execute {
             val result = runCatching { OnlineClient.search(query) }
             runOnUiThread {
@@ -199,6 +255,42 @@ class MainActivity : AppCompatActivity() {
                     }
                 }.onFailure {
                     findViewById<TextView>(R.id.searchSubtitle).text = "Search failed: ${it.message ?: "unknown error"}"
+                }
+            }
+        }
+    }
+
+    private fun searchLocal(query: String) {
+        if (query.isBlank()) {
+            findViewById<TextView>(R.id.searchSubtitle).text = "Enter a track or artist to search your library"
+            localResults.clear()
+            localAdapter.notifyDataSetChanged()
+            return
+        }
+        if (library.isEmpty()) {
+            findViewById<TextView>(R.id.searchSubtitle).text = "Choose a music folder to search local tracks"
+            localResults.clear()
+            localAdapter.notifyDataSetChanged()
+            return
+        }
+
+        findViewById<TextView>(R.id.searchSubtitle).text = "Searching your library…"
+        val queryText = query.trim().lowercase(java.util.Locale.ROOT)
+        val snapshot = library.toList()
+        worker.execute {
+            val matches = snapshot.filter { song ->
+                val artist = song.artist.takeUnless { it.equals("Local file", ignoreCase = true) }
+                song.title.lowercase(java.util.Locale.ROOT).contains(queryText) ||
+                    artist?.lowercase(java.util.Locale.ROOT)?.contains(queryText) == true
+            }
+            runOnUiThread {
+                localResults.clear()
+                localResults.addAll(matches)
+                localAdapter.notifyDataSetChanged()
+                findViewById<TextView>(R.id.searchSubtitle).text = when (matches.size) {
+                    0 -> "No local tracks match that search"
+                    1 -> "1 track found · tap to play"
+                    else -> "${matches.size} tracks found · tap to play"
                 }
             }
         }
@@ -249,7 +341,9 @@ class MainActivity : AppCompatActivity() {
                         if (deleted) {
                             library.remove(song)
                             visibleLibrary.remove(song)
+                            localResults.remove(song)
                             libraryAdapter.notifyDataSetChanged()
+                            localAdapter.notifyDataSetChanged()
                             findViewById<View>(R.id.libraryEmpty).visibility =
                                 if (visibleLibrary.isEmpty()) View.VISIBLE else View.GONE
                             Toast.makeText(this, "Track deleted", Toast.LENGTH_SHORT).show()

@@ -203,6 +203,7 @@
                 android:textStyle="bold" />
 
             <TextView
+                android:id="@+id/searchTitle"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="3dp"
@@ -222,8 +223,40 @@
 
             <LinearLayout
                 android:layout_width="match_parent"
+                android:layout_height="42dp"
+                android:layout_marginTop="15dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/searchMusicMode"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:background="@drawable/round_purple"
+                    android:backgroundTint="@null"
+                    android:text="YouTube Music"
+                    android:textAllCaps="false"
+                    android:textColor="@color/text_primary"
+                    android:textSize="12sp" />
+
+                <Button
+                    android:id="@+id/searchLibraryMode"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/round_surface"
+                    android:backgroundTint="@null"
+                    android:text="Local library"
+                    android:textAllCaps="false"
+                    android:textColor="@color/text_muted"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="54dp"
-                android:layout_marginTop="19dp"
+                android:layout_marginTop="10dp"
                 android:gravity="center_vertical">
 
                 <EditText

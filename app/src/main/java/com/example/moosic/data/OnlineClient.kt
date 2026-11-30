@@ -22,7 +22,7 @@ data class OnlineTrack(
 object OnlineClient {
     fun search(query: String, includeNonMusic: Boolean = false): List<OnlineTrack> {
         val searchUrl = if (includeNonMusic) {
-            "ytsearch10:${query.trim()}"
+            "https://www.youtube.com/results?search_query=${Uri.encode(query.trim())}"
         } else {
             "https://music.youtube.com/search?q=${Uri.encode(query.trim())}#songs"
         }
@@ -52,7 +52,12 @@ object OnlineClient {
         }.toList()
     }
 
-    fun download(context: Context, tree: Uri, input: String): String {
+    fun download(
+        context: Context,
+        tree: Uri,
+        input: String,
+        onProgress: (Int, String) -> Unit = { _, _ -> }
+    ): String {
         val url = normalizeVideoUrl(input)
         val workDirectory = File(context.getExternalFilesDir("downloads") ?: context.filesDir,
             "yt-dlp-${UUID.randomUUID()}").apply {
@@ -67,7 +72,9 @@ object OnlineClient {
                 .addOption("-x")
                 .addOption("--audio-format", "mp3")
                 .addOption("-o", outputTemplate)
-            YoutubeDL.getInstance().execute(request, "download-${UUID.randomUUID()}")
+            YoutubeDL.getInstance().execute(request, "download-${UUID.randomUUID()}") { progress, _, line ->
+                onProgress(progress.toInt().coerceIn(0, 100), line)
+            }
 
             val source = workDirectory.listFiles()
                 ?.filter { it.isFile && it.extension.equals("mp3", ignoreCase = true) }

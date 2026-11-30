@@ -1,6 +1,9 @@
 package com.example.moosic
 
 import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -20,12 +23,14 @@ import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.PopupMenu
+import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
+import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -45,6 +50,10 @@ private enum class TrackSort(val label: String) {
 }
 
 class MainActivity : AppCompatActivity() {
+    companion object {
+        private const val DOWNLOAD_CHANNEL = "downloads"
+    }
+
     private val library = mutableListOf<Song>()
     private val visibleLibrary = mutableListOf<Song>()
     private val onlineSongs = mutableListOf<Song>()
@@ -55,6 +64,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var playlists: PlaylistStore
     private val worker = Executors.newSingleThreadExecutor()
     private var localSearchMode = false
+    private var downloadInProgress = false
     private var librarySort = TrackSort.NAME
     private var searchSort = TrackSort.NAME
 
@@ -71,6 +81,7 @@ class MainActivity : AppCompatActivity() {
         ) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 7)
         }
+        createDownloadChannel()
 
         val root = findViewById<View>(R.id.main)
         val initialLeft = root.paddingLeft
@@ -139,10 +150,6 @@ class MainActivity : AppCompatActivity() {
             setOnCheckedChangeListener { _, checked ->
                 getSharedPreferences("search", MODE_PRIVATE).edit().putBoolean("include_non_music", checked).apply()
                 updateSearchDescription()
-                if (!localSearchMode) {
-                    val query = findViewById<EditText>(R.id.search).text.toString()
-                    if (query.isNotBlank()) searchOnline(query)
-                }
             }
         }
         findViewById<EditText>(R.id.search).setOnEditorActionListener { field, action, _ ->
@@ -207,7 +214,7 @@ class MainActivity : AppCompatActivity() {
         val description = when {
             localSearchMode -> "Search tracks in your selected folder"
             getSharedPreferences("search", MODE_PRIVATE).getBoolean("include_non_music", false) ->
-                "Search YouTube songs and videos"
+                "Include videos in results, then press Search"
             else -> "Search songs and save audio to your music folder"
         }
         findViewById<TextView>(R.id.searchSubtitle).text = description
@@ -393,25 +400,87 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun downloadOnline(song: Song) {
+        if (downloadInProgress) {
+            Toast.makeText(this, "A download is already in progress", Toast.LENGTH_SHORT).show()
+            return
+        }
         val tree = getSharedPreferences("library", MODE_PRIVATE).getString("tree", null)
         if (tree == null) {
             Toast.makeText(this, "Choose a music folder first", Toast.LENGTH_LONG).show()
             showPanel(R.id.settingsPanel)
             return
         }
-        Toast.makeText(this, "Downloading ${song.title}", Toast.LENGTH_SHORT).show()
+        downloadInProgress = true
+        findViewById<View>(R.id.downloadProgressPanel).visibility = View.VISIBLE
+        findViewById<TextView>(R.id.downloadStatus).text = "Starting ${song.title}…"
+        findViewById<TextView>(R.id.downloadPercent).text = "0%"
+        findViewById<ProgressBar>(R.id.downloadProgress).progress = 0
+        findViewById<RecyclerView>(R.id.onlineList).isEnabled = false
         worker.execute {
-            val result = runCatching { OnlineClient.download(this, Uri.parse(tree), song.uri.toString()) }
+            val result = runCatching {
+                OnlineClient.download(this, Uri.parse(tree), song.uri.toString()) { progress, line ->
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            findViewById<ProgressBar>(R.id.downloadProgress).progress = progress
+                            findViewById<TextView>(R.id.downloadPercent).text = "$progress%"
+                            findViewById<TextView>(R.id.downloadStatus).text =
+                                line.takeIf(String::isNotBlank) ?: "Downloading ${song.title}…"
+                        }
+                    }
+                }
+            }
             runOnUiThread {
-                Toast.makeText(
-                    this,
-                    if (result.isSuccess) "Saved ${result.getOrNull()} to your music folder"
-                    else "Download failed: ${result.exceptionOrNull()?.message}",
-                    Toast.LENGTH_LONG
-                ).show()
-                if (result.isSuccess) loadFolder(Uri.parse(tree))
+                downloadInProgress = false
+                findViewById<RecyclerView>(R.id.onlineList).isEnabled = true
+                val success = result.isSuccess
+                val message = if (success) {
+                    "Saved ${result.getOrNull()} to your music folder"
+                } else {
+                    "Download failed: ${result.exceptionOrNull()?.message ?: "unknown error"}"
+                }
+                findViewById<TextView>(R.id.downloadStatus).text = message
+                if (success) {
+                    findViewById<ProgressBar>(R.id.downloadProgress).progress = 100
+                    findViewById<TextView>(R.id.downloadPercent).text = "100%"
+                    loadFolder(Uri.parse(tree))
+                } else {
+                    findViewById<TextView>(R.id.downloadPercent).text = "Failed"
+                }
+                Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                showDownloadNotification(success, song.title, message)
             }
         }
+    }
+
+    private fun createDownloadChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            getSystemService(NotificationManager::class.java).createNotificationChannel(
+                NotificationChannel(DOWNLOAD_CHANNEL, "Downloads", NotificationManager.IMPORTANCE_DEFAULT)
+            )
+        }
+    }
+
+    private fun showDownloadNotification(success: Boolean, title: String, message: String) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
+
+        val icon = if (success) android.R.drawable.ic_menu_save else android.R.drawable.ic_dialog_alert
+        val notification = NotificationCompat.Builder(this, DOWNLOAD_CHANNEL)
+            .setSmallIcon(icon)
+            .setContentTitle(if (success) "Download complete" else "Download failed")
+            .setContentText(if (success) title else message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(if (success) title else message))
+            .setAutoCancel(true)
+            .setContentIntent(
+                PendingIntent.getActivity(
+                    this, title.hashCode(), Intent(this, MainActivity::class.java),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+            )
+            .build()
+        getSystemService(NotificationManager::class.java)
+            .notify((System.currentTimeMillis() % Int.MAX_VALUE).toInt(), notification)
     }
 
     private fun addToPlaylist(song: Song) {

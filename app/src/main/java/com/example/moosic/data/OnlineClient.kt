@@ -22,8 +22,10 @@ data class OnlineTrack(
 /** Embedded yt-dlp facade. Calls must be made from a worker thread. */
 object OnlineClient {
     private const val TAG = "OnlineClient"
+    private const val UPDATE_PREFERENCES = "youtubedl-android"
+    private const val UPDATE_VERSION_KEY = "dlpVersion"
     private val youtubeDlLock = Any()
-    private var updateAttempted = false
+    private var runtimeReady = false
 
     fun search(context: Context, query: String, includeNonMusic: Boolean = false): List<OnlineTrack> =
         synchronized(youtubeDlLock) {
@@ -111,18 +113,50 @@ object OnlineClient {
     }
 
     private fun updateRuntimeIfNeeded(context: Context) {
-        if (updateAttempted) return
-        updateAttempted = true
-        runCatching {
-            YoutubeDL.getInstance().updateYoutubeDL(
-                context.applicationContext,
-                YoutubeDL.UpdateChannel.STABLE
-            )
-        }.onSuccess { status ->
-            Log.i(TAG, "yt-dlp stable update check finished: $status")
-        }.onFailure { error ->
-            Log.w(TAG, "Could not update yt-dlp; continuing with the packaged runtime", error)
+        if (runtimeReady) return
+        val appContext = context.applicationContext
+        val installedVersion = readRuntimeVersion()
+        val storedVersion = YoutubeDL.getInstance().version(appContext)
+
+        // The updater trusts this preference. Repair it if app data was restored without the binary.
+        if (storedVersion != null && storedVersion != installedVersion) {
+            val repaired = appContext.getSharedPreferences(UPDATE_PREFERENCES, Context.MODE_PRIVATE)
+                .edit()
+                .putString(UPDATE_VERSION_KEY, installedVersion)
+                .commit()
+            check(repaired) { "Could not refresh the saved yt-dlp version" }
         }
+
+        var lastError: Exception? = null
+        repeat(2) {
+            try {
+                val status = YoutubeDL.getInstance().updateYoutubeDL(
+                    appContext,
+                    YoutubeDL.UpdateChannel.STABLE
+                )
+                val updatedVersion = readRuntimeVersion()
+                val recordedVersion = YoutubeDL.getInstance().version(appContext)
+                check(updatedVersion == recordedVersion) {
+                    "yt-dlp update did not replace the installed $installedVersion runtime"
+                }
+                runtimeReady = true
+                Log.i(TAG, "yt-dlp stable update check finished: $status ($updatedVersion)")
+                return
+            } catch (error: Exception) {
+                lastError = error
+            }
+        }
+
+        val message = "Could not update yt-dlp from $installedVersion. Check your connection and retry. " +
+            (lastError?.message ?: "Unknown update error")
+        Log.e(TAG, message, lastError)
+        throw IllegalStateException(message, lastError)
+    }
+
+    private fun readRuntimeVersion(): String {
+        val version = YoutubeDL.getInstance().execute(YoutubeDLRequest("--version")).out.trim()
+        check(version.isNotEmpty()) { "yt-dlp did not report its installed version" }
+        return version
     }
 
     private fun normalizeVideoUrl(input: String): String {

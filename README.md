@@ -31,7 +31,7 @@ Tap the `+` button, choose a folder, and grant access. Tap a result to play it. 
 
 ## YouTube search and downloads
 
-`yt-dlp`, its embedded Python runtime, and FFmpeg are packaged in the APK and initialized at startup. In **Search**, choose **YouTube Music**, submit a query, then tap a song result to download its audio. Search is limited to YouTube Music's songs section unless **Include non-music videos** is enabled. Downloads are copied into the selected music folder and automatically rescanned. The app does not update yt-dlp automatically; a refreshed app build may be needed when YouTube changes its delivery mechanisms.
+`yt-dlp`, its embedded Python runtime, and FFmpeg are packaged in the APK and initialized at startup. In **Search**, choose **YouTube Music**, submit a query, then tap a song result to download its audio. Search is limited to YouTube Music's songs section unless **Include non-music videos** is enabled; after changing the toggle, press **Search** to run the query. Download progress appears in the search screen, and a completion notification is posted when the download finishes. Downloads are copied into the selected music folder and automatically rescanned. The app does not update yt-dlp automatically; a refreshed app build may be needed when YouTube changes its delivery mechanisms.
 
 The initial APK is considerably larger because it contains native runtimes for supported phone architectures. Download only material you are authorized to download and comply with YouTube’s terms and applicable law.
 

@@ -9,7 +9,14 @@ import java.io.File
 import java.util.UUID
 import org.json.JSONObject
 
-data class OnlineTrack(val id: String, val title: String, val channel: String, val url: String)
+data class OnlineTrack(
+    val id: String,
+    val title: String,
+    val channel: String,
+    val url: String,
+    val durationMillis: Long = 0,
+    val sizeBytes: Long = 0
+)
 
 /** Embedded yt-dlp facade. Calls must be made from a worker thread. */
 object OnlineClient {
@@ -35,7 +42,10 @@ object OnlineClient {
                         id = id,
                         title = json.optString("title", "Unknown title"),
                         channel = json.optString("uploader", json.optString("channel", "YouTube")),
-                        url = url
+                        url = url,
+                        durationMillis = (json.optDouble("duration", 0.0).takeIf { it.isFinite() && it > 0 }
+                            ?.times(1000)?.toLong()) ?: 0L,
+                        sizeBytes = json.optLong("filesize_approx", 0L).coerceAtLeast(0)
                     )
                 }
             }

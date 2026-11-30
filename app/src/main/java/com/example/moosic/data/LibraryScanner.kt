@@ -1,28 +1,84 @@
 package com.example.moosic.data
 
 import android.content.ContentResolver
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.DocumentsContract
 
 object LibraryScanner {
     private val extensions = setOf("mp3", "m4a", "aac", "flac", "ogg", "wav", "opus")
+
     fun scan(resolver: ContentResolver, tree: Uri): List<Song> {
         val result = mutableListOf<Song>()
+
         fun visit(uri: Uri) {
-            resolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE), null, null, null)?.use { cursor ->
-                val idCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-                val nameCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-                val typeCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
+            val projection = arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_SIZE
+            )
+            resolver.query(uri, projection, null, null, null)?.use { cursor ->
+                val idColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val typeColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                val sizeColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+
                 while (cursor.moveToNext()) {
-                    val id = cursor.getString(idCol); val name = cursor.getString(nameCol); val type = cursor.getString(typeCol)
+                    val id = cursor.getString(idColumn)
+                    val name = cursor.getString(nameColumn)
+                    val type = cursor.getString(typeColumn)
                     val child = DocumentsContract.buildDocumentUriUsingTree(tree, id)
-                    if (type == DocumentsContract.Document.MIME_TYPE_DIR) visit(DocumentsContract.buildChildDocumentsUriUsingTree(tree, id))
-                    else if (name.substringAfterLast('.', "").lowercase() in extensions) result += Song(child, name.substringBeforeLast('.'))
+                    if (type == DocumentsContract.Document.MIME_TYPE_DIR) {
+                        visit(DocumentsContract.buildChildDocumentsUriUsingTree(tree, id))
+                    } else if (name.substringAfterLast('.', "").lowercase() in extensions) {
+                        val fileTitle = name.substringBeforeLast('.')
+                        val metadata = readMetadata(resolver, child, fileTitle)
+                        val size = if (sizeColumn >= 0 && !cursor.isNull(sizeColumn)) {
+                            cursor.getLong(sizeColumn).coerceAtLeast(0)
+                        } else 0L
+                        result += Song(
+                            uri = child,
+                            title = metadata.title,
+                            artist = metadata.artist,
+                            duration = metadata.duration,
+                            sizeBytes = size
+                        )
+                    }
                 }
             }
         }
+
         val root = DocumentsContract.getTreeDocumentId(tree)
         visit(DocumentsContract.buildChildDocumentsUriUsingTree(tree, root))
         return result.sortedBy { it.title.lowercase() }
     }
+
+    private fun readMetadata(resolver: ContentResolver, uri: Uri, fileTitle: String): AudioMetadata {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            val descriptor = resolver.openFileDescriptor(uri, "r") ?: return AudioMetadata(fileTitle)
+            descriptor.use {
+                retriever.setDataSource(it.fileDescriptor)
+                AudioMetadata(
+                    title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
+                        ?.takeIf(String::isNotBlank) ?: fileTitle,
+                    artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+                        ?.takeIf(String::isNotBlank) ?: "Local file",
+                    duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                        ?.toLongOrNull()?.coerceAtLeast(0) ?: 0L
+                )
+            }
+        } catch (_: Exception) {
+            AudioMetadata(fileTitle)
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    private data class AudioMetadata(
+        val title: String,
+        val artist: String = "Local file",
+        val duration: Long = 0
+    )
 }

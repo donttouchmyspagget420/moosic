@@ -19,6 +19,7 @@ import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.ImageButton
+import android.widget.PopupMenu
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -37,6 +38,12 @@ import com.example.moosic.data.Song
 import com.example.moosic.player.PlayerService
 import java.util.concurrent.Executors
 
+private enum class TrackSort(val label: String) {
+    NAME("Name A–Z"),
+    SIZE("Size · largest"),
+    LENGTH("Length · longest")
+}
+
 class MainActivity : AppCompatActivity() {
     private val library = mutableListOf<Song>()
     private val visibleLibrary = mutableListOf<Song>()
@@ -48,6 +55,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var playlists: PlaylistStore
     private val worker = Executors.newSingleThreadExecutor()
     private var localSearchMode = false
+    private var librarySort = TrackSort.NAME
+    private var searchSort = TrackSort.NAME
 
     private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) {
         it?.let(::loadFolder)
@@ -107,6 +116,24 @@ class MainActivity : AppCompatActivity() {
         }
         findViewById<View>(R.id.searchMusicMode).setOnClickListener { setSearchMode(local = false) }
         findViewById<View>(R.id.searchLibraryMode).setOnClickListener { setSearchMode(local = true) }
+        findViewById<View>(R.id.sortLibrary).setOnClickListener { anchor ->
+            showSortMenu(anchor) { sort ->
+                librarySort = sort
+                applyLibrarySort()
+                updateSortButton(R.id.sortLibrary, librarySort)
+            }
+        }
+        findViewById<View>(R.id.sortSearch).setOnClickListener { anchor ->
+            showSortMenu(anchor) { sort ->
+                if (!localSearchMode && sort == TrackSort.SIZE && onlineSongs.none { it.sizeBytes > 0 }) {
+                    Toast.makeText(this, "File size is not available for these YouTube results", Toast.LENGTH_SHORT).show()
+                    return@showSortMenu
+                }
+                searchSort = sort
+                applySearchSort()
+                updateSortButton(R.id.sortSearch, searchSort)
+            }
+        }
         findViewById<SwitchCompat>(R.id.includeNonMusic).apply {
             isChecked = getSharedPreferences("search", MODE_PRIVATE).getBoolean("include_non_music", false)
             setOnCheckedChangeListener { _, checked ->
@@ -186,6 +213,48 @@ class MainActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.searchSubtitle).text = description
     }
 
+    private fun showSortMenu(anchor: View, onSelected: (TrackSort) -> Unit) {
+        PopupMenu(this, anchor).apply {
+            TrackSort.values().forEachIndexed { index, sort ->
+                menu.add(0, index, index, sort.label)
+            }
+            setOnMenuItemClickListener { item ->
+                TrackSort.values().getOrNull(item.itemId)?.let(onSelected)
+                true
+            }
+            show()
+        }
+    }
+
+    private fun applyLibrarySort() {
+        sortSongs(visibleLibrary, librarySort)
+        libraryAdapter.notifyDataSetChanged()
+    }
+
+    private fun applySearchSort() {
+        if (localSearchMode) {
+            sortSongs(localResults, searchSort)
+            localAdapter.notifyDataSetChanged()
+        } else {
+            sortSongs(onlineSongs, searchSort)
+            onlineAdapter.notifyDataSetChanged()
+        }
+    }
+
+    private fun updateSortButton(id: Int, sort: TrackSort) {
+        findViewById<TextView>(id).text = "Sort: ${sort.label}"
+    }
+
+    private fun sortSongs(songs: MutableList<Song>, sort: TrackSort) {
+        val nameComparator = compareBy<Song> { it.title.lowercase(java.util.Locale.ROOT) }
+        val comparator = when (sort) {
+            TrackSort.NAME -> nameComparator
+            TrackSort.SIZE -> compareByDescending<Song> { it.sizeBytes }.then(nameComparator)
+            TrackSort.LENGTH -> compareByDescending<Song> { it.duration }.then(nameComparator)
+        }
+        songs.sortWith(comparator)
+    }
+
     private fun search(query: String) {
         if (query.isBlank() && !localSearchMode) {
             onlineSongs.clear()
@@ -211,6 +280,7 @@ class MainActivity : AppCompatActivity() {
                 library.addAll(found)
                 visibleLibrary.clear()
                 visibleLibrary.addAll(found)
+                applyLibrarySort()
                 libraryAdapter.notifyDataSetChanged()
                 findViewById<View>(R.id.libraryEmpty).visibility = if (found.isEmpty()) View.VISIBLE else View.GONE
                 getSharedPreferences("library", MODE_PRIVATE).edit().putString("tree", uri.toString()).apply()
@@ -253,9 +323,8 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Your library is empty", Toast.LENGTH_SHORT).show()
             return
         }
-        visibleLibrary.shuffle()
-        libraryAdapter.notifyDataSetChanged()
-        playLocal(visibleLibrary.first())
+        val shuffled = visibleLibrary.shuffled()
+        startQueue(shuffled, 0, shuffled.first())
     }
 
     private fun searchOnline(query: String) {
@@ -268,7 +337,16 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 result.onSuccess { tracks ->
                     onlineSongs.clear()
-                    onlineSongs.addAll(tracks.map { Song(Uri.parse(it.url), it.title, it.channel) })
+                    onlineSongs.addAll(tracks.map {
+                        Song(
+                            uri = Uri.parse(it.url),
+                            title = it.title,
+                            artist = it.channel,
+                            duration = it.durationMillis,
+                            sizeBytes = it.sizeBytes
+                        )
+                    })
+                    sortSongs(onlineSongs, searchSort)
                     onlineAdapter.notifyDataSetChanged()
                     findViewById<TextView>(R.id.searchSubtitle).text = if (tracks.isEmpty()) {
                         "No results. Try a more specific search."
@@ -303,6 +381,7 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 localResults.clear()
                 localResults.addAll(matches)
+                sortSongs(localResults, searchSort)
                 localAdapter.notifyDataSetChanged()
                 findViewById<TextView>(R.id.searchSubtitle).text = when (matches.size) {
                     0 -> "No local tracks match that search"
@@ -375,7 +454,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showPlaylistPicker() {
-        val names = playlists.names()
+        val names = playlists.names().sortedBy { it.lowercase(java.util.Locale.ROOT) }
         if (names.isEmpty()) {
             Toast.makeText(this, "Long press a track to make a playlist", Toast.LENGTH_LONG).show()
             return
@@ -386,7 +465,7 @@ class MainActivity : AppCompatActivity() {
                 val tracks = playlists.songs(names[index], library)
                 visibleLibrary.clear()
                 visibleLibrary.addAll(tracks)
-                libraryAdapter.notifyDataSetChanged()
+                applyLibrarySort()
                 findViewById<View>(R.id.libraryEmpty).visibility = if (tracks.isEmpty()) View.VISIBLE else View.GONE
                 findViewById<TextView>(R.id.librarySubtitle).text = "${names[index]} · ${tracks.size} tracks"
             }

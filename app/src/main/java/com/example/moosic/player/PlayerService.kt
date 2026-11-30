@@ -23,10 +23,18 @@ class PlayerService : Service() {
         const val ACTION_NEXT = "com.example.moosic.NEXT"
         const val ACTION_PREVIOUS = "com.example.moosic.PREVIOUS"
         const val ACTION_STATE = "com.example.moosic.STATE"
+        const val ACTION_REQUEST_STATE = "com.example.moosic.REQUEST_STATE"
+        const val ACTION_PLAY_INDEX = "com.example.moosic.PLAY_INDEX"
+        const val ACTION_MOVE_QUEUE = "com.example.moosic.MOVE_QUEUE"
+        const val ACTION_SHUFFLE_QUEUE = "com.example.moosic.SHUFFLE_QUEUE"
         const val EXTRA_URIS = "uris"
         const val EXTRA_INDEX = "index"
         const val EXTRA_TITLES = "titles"
         const val EXTRA_ARTISTS = "artists"
+        const val EXTRA_FROM = "from"
+        const val EXTRA_TO = "to"
+
+        @Volatile var isRunning = false
 
         private const val CHANNEL = "playback"
         private const val NOTIFICATION_ID = 11
@@ -65,6 +73,7 @@ class PlayerService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        isRunning = true
         createChannel()
     }
 
@@ -87,6 +96,22 @@ class PlayerService : Service() {
             }
             ACTION_NEXT -> move(1)
             ACTION_PREVIOUS -> move(-1)
+            ACTION_REQUEST_STATE -> publish()
+            ACTION_PLAY_INDEX -> {
+                val requested = intent.getIntExtra(EXTRA_INDEX, -1)
+                if (requested in queue.indices) {
+                    index = requested
+                    startTrack()
+                }
+            }
+            ACTION_MOVE_QUEUE -> {
+                moveQueue(intent.getIntExtra(EXTRA_FROM, -1), intent.getIntExtra(EXTRA_TO, -1))
+                publish()
+            }
+            ACTION_SHUFFLE_QUEUE -> {
+                shuffleQueue()
+                publish()
+            }
             else -> publish("Choose a track to start playback")
         }
         return START_NOT_STICKY
@@ -173,6 +198,33 @@ class PlayerService : Service() {
         startTrack()
     }
 
+    private fun moveQueue(from: Int, to: Int) {
+        if (from !in queue.indices || to !in queue.indices || from == to) return
+        val current = index
+        moveEntry(queue, from, to)
+        moveEntry(titles, from, to)
+        moveEntry(artists, from, to)
+        if (from < current && to >= current) index--
+        else if (from > current && to <= current) index++
+        else if (from == current) index = to
+    }
+
+    private fun shuffleQueue() {
+        if (queue.size < 2) return
+        val order = queue.indices.toMutableList().apply { shuffle() }
+        val oldIndex = index
+        queue = ArrayList(order.map(queue::get))
+        titles = ArrayList(order.map { titles.getOrElse(it) { "" } })
+        artists = ArrayList(order.map { artists.getOrElse(it) { "" } })
+        index = order.indexOf(oldIndex).coerceAtLeast(0)
+    }
+
+    private fun moveEntry(values: ArrayList<String>, from: Int, to: Int) {
+        if (from !in values.indices || to !in values.indices) return
+        val value = values.removeAt(from)
+        values.add(to, value)
+    }
+
     private fun releasePlayer() {
         player?.setOnPreparedListener(null)
         player?.setOnCompletionListener(null)
@@ -187,6 +239,13 @@ class PlayerService : Service() {
         val title = titles.getOrElse(index) { "moosic" }
         val artist = artists.getOrElse(index) { "Your music" }
         val status = message ?: if (preparing) "Loading track…" else if (playing) "Playing" else "Paused"
+        getSharedPreferences("player", MODE_PRIVATE).edit()
+            .putString("title", title)
+            .putString("artist", artist)
+            .putString("status", status)
+            .putBoolean("playing", playing)
+            .putBoolean("preparing", preparing)
+            .apply()
         val notification = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentTitle(title)
@@ -216,6 +275,10 @@ class PlayerService : Service() {
                 .putExtra("playing", playing)
                 .putExtra("preparing", preparing)
                 .putExtra("status", status)
+                .putStringArrayListExtra(EXTRA_URIS, ArrayList(queue))
+                .putStringArrayListExtra(EXTRA_TITLES, ArrayList(titles))
+                .putStringArrayListExtra(EXTRA_ARTISTS, ArrayList(artists))
+                .putExtra(EXTRA_INDEX, index)
         )
     }
 
@@ -235,6 +298,7 @@ class PlayerService : Service() {
     }
 
     override fun onDestroy() {
+        isRunning = false
         releasePlayer()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             (focusRequest as? AudioFocusRequest)?.let(audioManager::abandonAudioFocusRequest)

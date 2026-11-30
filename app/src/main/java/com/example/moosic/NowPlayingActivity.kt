@@ -49,6 +49,9 @@ class NowPlayingActivity : AppCompatActivity() {
         findViewById<ImageButton>(R.id.fullPrevious).setOnClickListener { command(PlayerService.ACTION_PREVIOUS) }
         findViewById<ImageButton>(R.id.fullPlay).setOnClickListener { command(PlayerService.ACTION_TOGGLE) }
         findViewById<ImageButton>(R.id.fullNext).setOnClickListener { command(PlayerService.ACTION_NEXT) }
+        findViewById<ImageButton>(R.id.openQueue).setOnClickListener {
+            startActivity(Intent(this, QueueActivity::class.java))
+        }
     }
 
     override fun onStart() {

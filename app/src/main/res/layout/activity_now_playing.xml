@@ -24,6 +24,17 @@
             android:src="@android:drawable/ic_media_previous"
             app:tint="@color/text_primary" />
 
+        <ImageButton
+            android:id="@+id/openQueue"
+            android:layout_width="48dp"
+            android:layout_height="match_parent"
+            android:layout_gravity="end"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Open play queue"
+            android:padding="12dp"
+            android:src="@android:drawable/ic_menu_sort_by_size"
+            app:tint="@color/text_primary" />
+
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="match_parent"

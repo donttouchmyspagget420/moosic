@@ -24,6 +24,7 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -106,6 +107,17 @@ class MainActivity : AppCompatActivity() {
         }
         findViewById<View>(R.id.searchMusicMode).setOnClickListener { setSearchMode(local = false) }
         findViewById<View>(R.id.searchLibraryMode).setOnClickListener { setSearchMode(local = true) }
+        findViewById<SwitchCompat>(R.id.includeNonMusic).apply {
+            isChecked = getSharedPreferences("search", MODE_PRIVATE).getBoolean("include_non_music", false)
+            setOnCheckedChangeListener { _, checked ->
+                getSharedPreferences("search", MODE_PRIVATE).edit().putBoolean("include_non_music", checked).apply()
+                updateSearchDescription()
+                if (!localSearchMode) {
+                    val query = findViewById<EditText>(R.id.search).text.toString()
+                    if (query.isNotBlank()) searchOnline(query)
+                }
+            }
+        }
         findViewById<EditText>(R.id.search).setOnEditorActionListener { field, action, _ ->
             if (action == EditorInfo.IME_ACTION_SEARCH) {
                 search(field.text.toString())
@@ -116,7 +128,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.previous).setOnClickListener { command(PlayerService.ACTION_PREVIOUS) }
         findViewById<View>(R.id.next).setOnClickListener { command(PlayerService.ACTION_NEXT) }
 
-        setSearchMode(local = false)
+        setSearchMode(local = true)
         showPanel(R.id.libraryPanel)
         getSharedPreferences("library", MODE_PRIVATE).getString("tree", null)?.let {
             loadFolder(Uri.parse(it))
@@ -154,16 +166,24 @@ class MainActivity : AppCompatActivity() {
         libraryButton.setTextColor(if (local) selected else unselected)
 
         findViewById<TextView>(R.id.searchTitle).text = if (local) "Your library" else "YouTube Music"
-        findViewById<TextView>(R.id.searchSubtitle).text = if (local) {
-            "Search audio files in your selected music folder"
-        } else {
-            "Search songs and save audio to your music folder"
-        }
+        findViewById<SwitchCompat>(R.id.includeNonMusic).visibility = if (local) View.GONE else View.VISIBLE
         findViewById<EditText>(R.id.search).hint = if (local) "Track name or file name" else "Track or artist"
         findViewById<RecyclerView>(R.id.onlineList).adapter = if (local) localAdapter else onlineAdapter
+        updateSearchDescription()
 
         val query = findViewById<EditText>(R.id.search).text.toString()
-        if (query.isNotBlank()) search(query)
+        if (local) searchLocal(query)
+        else if (query.isNotBlank()) searchOnline(query)
+    }
+
+    private fun updateSearchDescription() {
+        val description = when {
+            localSearchMode -> "Search tracks in your selected folder"
+            getSharedPreferences("search", MODE_PRIVATE).getBoolean("include_non_music", false) ->
+                "Search YouTube songs and videos"
+            else -> "Search songs and save audio to your music folder"
+        }
+        findViewById<TextView>(R.id.searchSubtitle).text = description
     }
 
     private fun search(query: String) {
@@ -198,7 +218,7 @@ class MainActivity : AppCompatActivity() {
                     if (found.isEmpty()) "No tracks found in this folder" else "${found.size} tracks ready to play"
                 if (localSearchMode) {
                     val query = findViewById<EditText>(R.id.search).text.toString()
-                    if (query.isNotBlank()) searchLocal(query)
+                    searchLocal(query)
                 }
             }
         }
@@ -240,9 +260,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun searchOnline(query: String) {
         if (query.isBlank()) return
-        findViewById<TextView>(R.id.searchSubtitle).text = "Searching YouTube Music…"
+        val includeNonMusic = getSharedPreferences("search", MODE_PRIVATE).getBoolean("include_non_music", false)
+        findViewById<TextView>(R.id.searchSubtitle).text =
+            if (includeNonMusic) "Searching YouTube…" else "Searching YouTube Music…"
         worker.execute {
-            val result = runCatching { OnlineClient.search(query) }
+            val result = runCatching { OnlineClient.search(query, includeNonMusic) }
             runOnUiThread {
                 result.onSuccess { tracks ->
                     onlineSongs.clear()
@@ -261,12 +283,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun searchLocal(query: String) {
-        if (query.isBlank()) {
-            findViewById<TextView>(R.id.searchSubtitle).text = "Enter a track or artist to search your library"
-            localResults.clear()
-            localAdapter.notifyDataSetChanged()
-            return
-        }
         if (library.isEmpty()) {
             findViewById<TextView>(R.id.searchSubtitle).text = "Choose a music folder to search local tracks"
             localResults.clear()
@@ -274,15 +290,16 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        findViewById<TextView>(R.id.searchSubtitle).text = "Searching your library…"
-        val queryText = query.trim().lowercase(java.util.Locale.ROOT)
+        val normalizedQuery = query.trim().lowercase(java.util.Locale.ROOT)
+        findViewById<TextView>(R.id.searchSubtitle).text =
+            if (normalizedQuery.isEmpty()) "Showing all local tracks" else "Searching your library…"
         val snapshot = library.toList()
         worker.execute {
-            val matches = snapshot.filter { song ->
-                val artist = song.artist.takeUnless { it.equals("Local file", ignoreCase = true) }
-                song.title.lowercase(java.util.Locale.ROOT).contains(queryText) ||
-                    artist?.lowercase(java.util.Locale.ROOT)?.contains(queryText) == true
-            }
+            val matches = if (normalizedQuery.isEmpty()) snapshot else snapshot.filter { song ->
+                    val artist = song.artist.takeUnless { it.equals("Local file", ignoreCase = true) }
+                    song.title.lowercase(java.util.Locale.ROOT).contains(normalizedQuery) ||
+                        artist?.lowercase(java.util.Locale.ROOT)?.contains(normalizedQuery) == true
+                }
             runOnUiThread {
                 localResults.clear()
                 localResults.addAll(matches)

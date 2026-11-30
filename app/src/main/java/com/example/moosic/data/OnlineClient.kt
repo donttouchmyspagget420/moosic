@@ -58,7 +58,6 @@ object OnlineClient {
                 }
             }.toList()
         }
-    }
 
     fun download(
         context: Context,

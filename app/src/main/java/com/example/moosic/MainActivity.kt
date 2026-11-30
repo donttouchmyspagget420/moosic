@@ -340,7 +340,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.searchSubtitle).text =
             if (includeNonMusic) "Searching YouTube…" else "Searching YouTube Music…"
         worker.execute {
-            val result = runCatching { OnlineClient.search(query, includeNonMusic) }
+            val result = runCatching { OnlineClient.search(this, query, includeNonMusic) }
             runOnUiThread {
                 result.onSuccess { tracks ->
                     onlineSongs.clear()

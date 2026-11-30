@@ -3,6 +3,7 @@ package com.example.moosic.data
 import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.util.Log
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import java.io.File
@@ -20,36 +21,43 @@ data class OnlineTrack(
 
 /** Embedded yt-dlp facade. Calls must be made from a worker thread. */
 object OnlineClient {
-    fun search(query: String, includeNonMusic: Boolean = false): List<OnlineTrack> {
-        val searchUrl = if (includeNonMusic) {
-            "https://www.youtube.com/results?search_query=${Uri.encode(query.trim())}"
-        } else {
-            "https://music.youtube.com/search?q=${Uri.encode(query.trim())}#songs"
-        }
-        val request = YoutubeDLRequest(searchUrl)
-            .addOption("--flat-playlist")
-            .addOption("--playlist-end", "10")
-            .addOption("--dump-json")
-        val output = YoutubeDL.getInstance().execute(request).out
+    private const val TAG = "OnlineClient"
+    private val youtubeDlLock = Any()
+    private var updateAttempted = false
 
-        return output.lineSequence().mapNotNull { line ->
-            runCatching { JSONObject(line) }.getOrNull()?.let { json ->
-                val id = json.optString("id")
-                if (id.isBlank()) null else {
-                    val url = json.optString("webpage_url").takeIf(String::isNotBlank)
-                        ?: "https://www.youtube.com/watch?v=$id"
-                    OnlineTrack(
-                        id = id,
-                        title = json.optString("title", "Unknown title"),
-                        channel = json.optString("uploader", json.optString("channel", "YouTube")),
-                        url = url,
-                        durationMillis = (json.optDouble("duration", 0.0).takeIf { it.isFinite() && it > 0 }
-                            ?.times(1000)?.toLong()) ?: 0L,
-                        sizeBytes = json.optLong("filesize_approx", 0L).coerceAtLeast(0)
-                    )
-                }
+    fun search(context: Context, query: String, includeNonMusic: Boolean = false): List<OnlineTrack> =
+        synchronized(youtubeDlLock) {
+            updateRuntimeIfNeeded(context)
+            val searchUrl = if (includeNonMusic) {
+                "https://www.youtube.com/results?search_query=${Uri.encode(query.trim())}"
+            } else {
+                "https://music.youtube.com/search?q=${Uri.encode(query.trim())}#songs"
             }
-        }.toList()
+            val request = YoutubeDLRequest(searchUrl)
+                .addOption("--flat-playlist")
+                .addOption("--playlist-end", "10")
+                .addOption("--dump-json")
+            val output = YoutubeDL.getInstance().execute(request).out
+
+            output.lineSequence().mapNotNull { line ->
+                runCatching { JSONObject(line) }.getOrNull()?.let { json ->
+                    val id = json.optString("id")
+                    if (id.isBlank()) null else {
+                        val url = json.optString("webpage_url").takeIf(String::isNotBlank)
+                            ?: "https://www.youtube.com/watch?v=$id"
+                        OnlineTrack(
+                            id = id,
+                            title = json.optString("title", "Unknown title"),
+                            channel = json.optString("uploader", json.optString("channel", "YouTube")),
+                            url = url,
+                            durationMillis = (json.optDouble("duration", 0.0).takeIf { it.isFinite() && it > 0 }
+                                ?.times(1000)?.toLong()) ?: 0L,
+                            sizeBytes = json.optLong("filesize_approx", 0L).coerceAtLeast(0)
+                        )
+                    }
+                }
+            }.toList()
+        }
     }
 
     fun download(
@@ -57,7 +65,8 @@ object OnlineClient {
         tree: Uri,
         input: String,
         onProgress: (Int, String) -> Unit = { _, _ -> }
-    ): String {
+    ): String = synchronized(youtubeDlLock) {
+        updateRuntimeIfNeeded(context)
         val url = normalizeVideoUrl(input)
         val workDirectory = File(context.getExternalFilesDir("downloads") ?: context.filesDir,
             "yt-dlp-${UUID.randomUUID()}").apply {
@@ -95,10 +104,25 @@ object OnlineClient {
                 source.inputStream().use { inputStream -> inputStream.copyTo(output) }
             } ?: error("Could not write the downloaded track")
 
-            return source.name
+            source.name
         } finally {
             workDirectory.listFiles()?.forEach(File::delete)
             workDirectory.delete()
+        }
+    }
+
+    private fun updateRuntimeIfNeeded(context: Context) {
+        if (updateAttempted) return
+        updateAttempted = true
+        runCatching {
+            YoutubeDL.getInstance().updateYoutubeDL(
+                context.applicationContext,
+                YoutubeDL.UpdateChannel.STABLE
+            )
+        }.onSuccess { status ->
+            Log.i(TAG, "yt-dlp stable update check finished: $status")
+        }.onFailure { error ->
+            Log.w(TAG, "Could not update yt-dlp; continuing with the packaged runtime", error)
         }
     }
 

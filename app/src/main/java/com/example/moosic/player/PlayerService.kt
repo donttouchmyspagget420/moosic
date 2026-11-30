@@ -96,7 +96,7 @@ class PlayerService : Service() {
             }
             ACTION_NEXT -> move(1)
             ACTION_PREVIOUS -> move(-1)
-            ACTION_REQUEST_STATE -> publish()
+            ACTION_REQUEST_STATE -> if (queue.isNotEmpty()) publish() else stopSelf(startId)
             ACTION_PLAY_INDEX -> {
                 val requested = intent.getIntExtra(EXTRA_INDEX, -1)
                 if (requested in queue.indices) {

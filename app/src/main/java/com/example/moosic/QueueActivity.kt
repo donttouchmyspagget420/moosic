@@ -118,13 +118,11 @@ class QueueActivity : AppCompatActivity() {
             IntentFilter(PlayerService.ACTION_STATE),
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
-        if (PlayerService.isRunning) command(PlayerService.ACTION_REQUEST_STATE)
-        else {
-            tracks.clear()
-            queueAdapter.setCurrentIndex(-1)
-            queueAdapter.notifyDataSetChanged()
-            updateQueueSummary(-1)
-        }
+        tracks.clear()
+        queueAdapter.setCurrentIndex(-1)
+        queueAdapter.notifyDataSetChanged()
+        updateQueueSummary(-1)
+        command(PlayerService.ACTION_REQUEST_STATE)
     }
 
     override fun onStop() {

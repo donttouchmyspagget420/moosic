@@ -15,6 +15,8 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import com.example.moosic.MainActivity
 import com.example.moosic.R
+import org.json.JSONArray
+import org.json.JSONObject
 
 class PlayerService : Service() {
     companion object {
@@ -33,8 +35,6 @@ class PlayerService : Service() {
         const val EXTRA_ARTISTS = "artists"
         const val EXTRA_FROM = "from"
         const val EXTRA_TO = "to"
-
-        @Volatile var isRunning = false
 
         private const val CHANNEL = "playback"
         private const val NOTIFICATION_ID = 11
@@ -73,7 +73,7 @@ class PlayerService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        isRunning = true
+        restoreQueue()
         createChannel()
     }
 
@@ -235,6 +235,7 @@ class PlayerService : Service() {
     }
 
     private fun publish(message: String? = null) {
+        persistQueue()
         val playing = player?.isPlaying == true
         val title = titles.getOrElse(index) { "moosic" }
         val artist = artists.getOrElse(index) { "Your music" }
@@ -282,6 +283,39 @@ class PlayerService : Service() {
         )
     }
 
+    private fun persistQueue() {
+        val entries = JSONArray()
+        queue.forEachIndexed { queueIndex, uri ->
+            entries.put(
+                JSONObject()
+                    .put("uri", uri)
+                    .put("title", titles.getOrNull(queueIndex).orEmpty())
+                    .put("artist", artists.getOrNull(queueIndex).orEmpty())
+            )
+        }
+        getSharedPreferences("player", MODE_PRIVATE).edit()
+            .putString("queue", entries.toString())
+            .putInt("queueIndex", index)
+            .apply()
+    }
+
+    private fun restoreQueue() {
+        val state = getSharedPreferences("player", MODE_PRIVATE)
+        val savedEntries = runCatching { JSONArray(state.getString("queue", "[]")) }.getOrNull()
+            ?: return
+        queue.clear()
+        titles.clear()
+        artists.clear()
+        for (entryIndex in 0 until savedEntries.length()) {
+            val entry = savedEntries.optJSONObject(entryIndex) ?: continue
+            val uri = entry.optString("uri").takeIf(String::isNotBlank) ?: continue
+            queue.add(uri)
+            titles.add(entry.optString("title"))
+            artists.add(entry.optString("artist"))
+        }
+        index = state.getInt("queueIndex", 0).coerceIn(0, (queue.size - 1).coerceAtLeast(0))
+    }
+
     private fun command(action: String): PendingIntent = PendingIntent.getService(
         this,
         action.hashCode(),
@@ -298,7 +332,6 @@ class PlayerService : Service() {
     }
 
     override fun onDestroy() {
-        isRunning = false
         releasePlayer()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             (focusRequest as? AudioFocusRequest)?.let(audioManager::abandonAudioFocusRequest)

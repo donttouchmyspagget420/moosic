@@ -50,36 +50,64 @@ object OnlineClient {
                 "https://music.youtube.com/search?q=${Uri.encode(query.trim())}#songs"
             }
             val musicOnly = !includeNonMusic && !videosOnly
-            val request = YoutubeDLRequest(searchUrl)
-            if (!musicOnly) request.addOption("--flat-playlist")
-            request
-                .addOption("--playlist-end", "10")
-                .addOption("--socket-timeout", "10")
-                .addOption("--retries", "1")
-                .addOption("--extractor-retries", "1")
-                .addOption("--no-check-formats")
-                .addOption("--dump-json")
-            val output = YoutubeDL.getInstance().execute(request).out
+            val musicTracks = parseSearchResults(
+                executeFlatSearch(searchUrl, resultLimit = 10),
+                videosOnly = videosOnly,
+                preferMusicArtist = musicOnly
+            )
+            if (!musicOnly || musicTracks.isEmpty()) return@synchronized musicTracks
 
-            output.lineSequence().mapNotNull { line ->
-                runCatching { JSONObject(line) }.getOrNull()?.let { json ->
-                    val id = json.optString("id")
-                    if (id.isBlank()) null else {
-                        val url = json.optString("webpage_url").takeIf(String::isNotBlank)
-                            ?: "https://www.youtube.com/watch?v=$id"
-                        OnlineTrack(
-                            id = id,
-                            title = json.optString("title", "Unknown title"),
-                            channel = trackAuthor(json, preferMusicArtist = musicOnly),
-                            url = url,
-                            durationMillis = durationMillis(json),
-                            sizeBytes = approximateFileSize(json, videoDownload = videosOnly),
-                            thumbnailUrl = thumbnailUrl(json, id)
-                        )
-                    }
-                }
-            }.toList()
+            // Music search's flat entries only contain title and ID. Enrich their metadata
+            // from a flat YouTube search instead of extracting formats for every song.
+            val metadataTracks = parseSearchResults(
+                executeFlatSearch("ytsearch20:${query.trim()}", resultLimit = 20),
+                videosOnly = false,
+                preferMusicArtist = false
+            ).associateBy(OnlineTrack::id)
+            musicTracks.map { track ->
+                val metadata = metadataTracks[track.id] ?: return@map track
+                track.copy(
+                    channel = metadata.channel,
+                    durationMillis = metadata.durationMillis,
+                    thumbnailUrl = metadata.thumbnailUrl ?: track.thumbnailUrl
+                )
+            }
         }
+
+    private fun executeFlatSearch(url: String, resultLimit: Int): String {
+        val request = YoutubeDLRequest(url)
+            .addOption("--flat-playlist")
+            .addOption("--playlist-end", resultLimit.toString())
+            .addOption("--socket-timeout", "10")
+            .addOption("--retries", "1")
+            .addOption("--extractor-retries", "1")
+            .addOption("--no-check-formats")
+            .addOption("--dump-json")
+        return YoutubeDL.getInstance().execute(request).out
+    }
+
+    private fun parseSearchResults(
+        output: String,
+        videosOnly: Boolean,
+        preferMusicArtist: Boolean
+    ): List<OnlineTrack> = output.lineSequence().mapNotNull { line ->
+        runCatching { JSONObject(line) }.getOrNull()?.let { json ->
+            val id = json.optString("id")
+            if (id.isBlank()) null else {
+                val url = json.optString("webpage_url").takeIf(String::isNotBlank)
+                    ?: "https://www.youtube.com/watch?v=$id"
+                OnlineTrack(
+                    id = id,
+                    title = json.optString("title", "Unknown title"),
+                    channel = trackAuthor(json, preferMusicArtist),
+                    url = url,
+                    durationMillis = durationMillis(json),
+                    sizeBytes = approximateFileSize(json, videoDownload = videosOnly),
+                    thumbnailUrl = thumbnailUrl(json, id)
+                )
+            }
+        }
+    }.toList()
 
     fun download(
         context: Context,

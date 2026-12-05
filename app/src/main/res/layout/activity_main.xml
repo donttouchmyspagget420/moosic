@@ -285,10 +285,25 @@
                     android:layout_weight="1"
                     android:background="@drawable/round_purple"
                     android:backgroundTint="@null"
+                    android:paddingHorizontal="2dp"
                     android:text="YouTube Music"
                     android:textAllCaps="false"
                     android:textColor="@color/text_primary"
-                    android:textSize="12sp" />
+                    android:textSize="10sp" />
+
+                <Button
+                    android:id="@+id/searchVideoMode"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/round_surface"
+                    android:backgroundTint="@null"
+                    android:paddingHorizontal="2dp"
+                    android:text="YouTube Videos"
+                    android:textAllCaps="false"
+                    android:textColor="@color/text_muted"
+                    android:textSize="10sp" />
 
                 <Button
                     android:id="@+id/searchLibraryMode"
@@ -298,10 +313,11 @@
                     android:layout_weight="1"
                     android:background="@drawable/round_surface"
                     android:backgroundTint="@null"
+                    android:paddingHorizontal="2dp"
                     android:text="Local library"
                     android:textAllCaps="false"
                     android:textColor="@color/text_muted"
-                    android:textSize="12sp" />
+                    android:textSize="10sp" />
             </LinearLayout>
 
             <androidx.appcompat.widget.SwitchCompat

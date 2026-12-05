@@ -16,6 +16,7 @@ See [third-party notices](THIRD_PARTY_NOTICES.md) for the embedded downloader's 
 - Create playlists by long-pressing a track and entering a playlist name.
 - Keeps playback alive through a media notification with previous/play-pause/next controls.
 - Searches the YouTube Music songs section and downloads audio on-device through embedded `yt-dlp` and FFmpeg runtimes.
+- Searches YouTube videos separately and saves video downloads to the selected video folder.
 - Searches local music by default and shows all tracks when the query is empty.
 - Sorts library, playlist, and search results by name, file size, or track length when that metadata is available.
 
@@ -34,6 +35,8 @@ The generated APK is at `app/build/outputs/apk/debug/app-debug.apk`.
 Tap the `+` button, choose a folder, and grant access. Tap a result to play it. Long-press a track to add it to a playlist. The selected folder permission survives app restarts. In **Search**, **Local library** is selected by default and shows all indexed tracks until you enter a query. Tap a result to play it.
 
 In **Library**, switch between **Music** and **Videos**. Each tab has its own selected folder and playlists; use the `+` button or the matching folder option in **Settings** to choose its directory. Tap a video to open the video player. Music and video items share playback queue controls.
+
+In **Search**, use **YouTube Videos** to search general YouTube results and download videos to your selected video folder. Use **YouTube Music** to download audio to the music folder, or **Local library** to search local tracks.
 
 ## YouTube search and downloads
 

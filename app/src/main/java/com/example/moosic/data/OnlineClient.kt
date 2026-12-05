@@ -74,11 +74,28 @@ object OnlineClient {
         tree: Uri,
         input: String,
         onProgress: (Int, String) -> Unit = { _, _ -> }
+    ): String = downloadMedia(context, tree, input, false, onProgress)
+
+    fun downloadVideo(
+        context: Context,
+        tree: Uri,
+        input: String,
+        onProgress: (Int, String) -> Unit = { _, _ -> }
+    ): String = downloadMedia(context, tree, input, true, onProgress)
+
+    private fun downloadMedia(
+        context: Context,
+        tree: Uri,
+        input: String,
+        isVideo: Boolean,
+        onProgress: (Int, String) -> Unit
     ): String = synchronized(youtubeDlLock) {
         updateRuntimeIfNeeded(context)
         val url = normalizeVideoUrl(input)
-        val workDirectory = File(context.getExternalFilesDir("downloads") ?: context.filesDir,
-            "yt-dlp-${UUID.randomUUID()}").apply {
+        val workDirectory = File(
+            context.getExternalFilesDir("downloads") ?: context.filesDir,
+            "yt-dlp-${UUID.randomUUID()}"
+        ).apply {
             check(mkdirs() || isDirectory) { "Could not prepare a temporary download folder" }
         }
         val outputTemplate = File(workDirectory, "%(title).160B-%(id)s.%(ext)s").absolutePath
@@ -87,17 +104,33 @@ object OnlineClient {
             val request = YoutubeDLRequest(url)
                 .addOption("--no-playlist")
                 .addOption("--no-mtime")
-                .addOption("-x")
-                .addOption("--audio-format", "mp3")
                 .addOption("-o", outputTemplate)
+            if (isVideo) {
+                request.addOption(
+                    "-f",
+                    "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best"
+                ).addOption("--merge-output-format", "mp4")
+            } else {
+                request.addOption("-x").addOption("--audio-format", "mp3")
+            }
             YoutubeDL.getInstance().execute(request, "download-${UUID.randomUUID()}") { progress, _, line ->
                 onProgress(progress.toInt().coerceIn(0, 100), line)
             }
 
             val source = workDirectory.listFiles()
-                ?.filter { it.isFile && it.extension.equals("mp3", ignoreCase = true) }
+                ?.filter {
+                    it.isFile && if (isVideo) {
+                        it.extension.lowercase(Locale.ROOT) in videoExtensions
+                    } else {
+                        it.extension.equals("mp3", ignoreCase = true)
+                    }
+                }
                 ?.maxByOrNull(File::lastModified)
-                ?: error("yt-dlp finished without producing an MP3 file")
+                ?: error(if (isVideo) {
+                    "yt-dlp finished without producing a supported video file"
+                } else {
+                    "yt-dlp finished without producing an MP3 file"
+                })
             val rootDocument = DocumentsContract.buildDocumentUriUsingTree(
                 tree,
                 DocumentsContract.getTreeDocumentId(tree)
@@ -105,19 +138,34 @@ object OnlineClient {
             val target = DocumentsContract.createDocument(
                 context.contentResolver,
                 rootDocument,
-                "audio/mpeg",
+                if (isVideo) videoMimeType(source.extension) else "audio/mpeg",
                 source.name
-            ) ?: error("Could not create a file in the selected music folder")
+            ) ?: error(if (isVideo) {
+                "Could not create a file in the selected video folder"
+            } else {
+                "Could not create a file in the selected music folder"
+            })
 
             context.contentResolver.openOutputStream(target, "w")?.use { output ->
                 source.inputStream().use { inputStream -> inputStream.copyTo(output) }
-            } ?: error("Could not write the downloaded track")
+            } ?: error(if (isVideo) "Could not write the downloaded video" else "Could not write the downloaded track")
 
             source.name
         } finally {
             workDirectory.listFiles()?.forEach(File::delete)
             workDirectory.delete()
         }
+    }
+
+    private val videoExtensions = setOf("mp4", "m4v", "mkv", "webm", "mov", "avi", "3gp", "mpeg", "mpg", "ts")
+
+    private fun videoMimeType(extension: String): String = when (extension.lowercase(Locale.ROOT)) {
+        "webm" -> "video/webm"
+        "mkv" -> "video/x-matroska"
+        "mov" -> "video/quicktime"
+        "avi" -> "video/x-msvideo"
+        "3gp" -> "video/3gpp"
+        else -> "video/mp4"
     }
 
     private fun updateRuntimeIfNeeded(context: Context) {

@@ -67,6 +67,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var videoPlaylists: PlaylistStore
     private val worker = Executors.newSingleThreadExecutor()
     private var localSearchMode = false
+    private var videoSearchMode = false
     private var showingVideos = false
     private var downloadInProgress = false
     private var librarySort = TrackSort.NAME
@@ -140,6 +141,7 @@ class MainActivity : AppCompatActivity() {
             search(findViewById<EditText>(R.id.search).text.toString())
         }
         findViewById<View>(R.id.searchMusicMode).setOnClickListener { setSearchMode(local = false) }
+        findViewById<View>(R.id.searchVideoMode).setOnClickListener { setSearchMode(local = false, videos = true) }
         findViewById<View>(R.id.searchLibraryMode).setOnClickListener { setSearchMode(local = true) }
         findViewById<View>(R.id.sortLibrary).setOnClickListener { anchor ->
             showSortMenu(anchor) { sort ->
@@ -253,33 +255,52 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.libraryEmpty).visibility = if (visibleLibrary.isEmpty()) View.VISIBLE else View.GONE
     }
 
-    private fun setSearchMode(local: Boolean) {
+    private fun setSearchMode(local: Boolean, videos: Boolean = false) {
         localSearchMode = local
+        videoSearchMode = videos
         val musicButton = findViewById<TextView>(R.id.searchMusicMode)
+        val videoButton = findViewById<TextView>(R.id.searchVideoMode)
         val libraryButton = findViewById<TextView>(R.id.searchLibraryMode)
         val selected = resources.getColor(R.color.text_primary, theme)
         val unselected = resources.getColor(R.color.text_muted, theme)
+        val musicSelected = !local && !videos
 
-        musicButton.setBackgroundResource(if (local) R.drawable.round_surface else R.drawable.round_purple)
-        musicButton.setTextColor(if (local) unselected else selected)
+        musicButton.setBackgroundResource(if (musicSelected) R.drawable.round_purple else R.drawable.round_surface)
+        musicButton.setTextColor(if (musicSelected) selected else unselected)
+        videoButton.setBackgroundResource(if (videos) R.drawable.round_purple else R.drawable.round_surface)
+        videoButton.setTextColor(if (videos) selected else unselected)
         libraryButton.setBackgroundResource(if (local) R.drawable.round_purple else R.drawable.round_surface)
         libraryButton.setTextColor(if (local) selected else unselected)
 
-        findViewById<TextView>(R.id.searchTitle).text = if (local) "Your library" else "YouTube Music"
-        findViewById<SwitchCompat>(R.id.includeNonMusic).visibility = if (local) View.GONE else View.VISIBLE
-        findViewById<EditText>(R.id.search).hint = if (local) "Track name or file name" else "Track or artist"
+        findViewById<TextView>(R.id.searchTitle).text = when {
+            local -> "Your library"
+            videos -> "YouTube Videos"
+            else -> "YouTube Music"
+        }
+        findViewById<SwitchCompat>(R.id.includeNonMusic).visibility =
+            if (musicSelected) View.VISIBLE else View.GONE
+        findViewById<EditText>(R.id.search).hint = when {
+            local -> "Track name or file name"
+            videos -> "Video title or channel"
+            else -> "Track or artist"
+        }
         findViewById<RecyclerView>(R.id.onlineList).adapter = if (local) localAdapter else onlineAdapter
         updateSearchDescription()
 
         val query = findViewById<EditText>(R.id.search).text.toString()
         if (local) searchLocal(query)
-        else if (query.isNotBlank()) searchOnline(query)
+        else if (query.isNotBlank()) searchOnline(query, videos)
+        else {
+            onlineSongs.clear()
+            onlineAdapter.notifyDataSetChanged()
+        }
     }
 
     private fun updateSearchDescription() {
         val description = when {
             localSearchMode -> "Search tracks in your selected folder"
-            getSharedPreferences("search", MODE_PRIVATE).getBoolean("include_non_music", false) ->
+            videoSearchMode -> "Search and download videos to your video folder"
+            !videoSearchMode && getSharedPreferences("search", MODE_PRIVATE).getBoolean("include_non_music", false) ->
                 "Include videos in results, then press Search"
             else -> "Search songs and save audio to your music folder"
         }
@@ -332,10 +353,14 @@ class MainActivity : AppCompatActivity() {
         if (query.isBlank() && !localSearchMode) {
             onlineSongs.clear()
             onlineAdapter.notifyDataSetChanged()
-            findViewById<TextView>(R.id.searchSubtitle).text = "Enter a track or artist to search YouTube Music"
+            findViewById<TextView>(R.id.searchSubtitle).text = if (videoSearchMode) {
+                "Enter a video title or channel to search YouTube"
+            } else {
+                "Enter a track or artist to search YouTube Music"
+            }
             return
         }
-        if (localSearchMode) searchLocal(query) else searchOnline(query)
+        if (localSearchMode) searchLocal(query) else searchOnline(query, videoSearchMode)
     }
 
     private fun loadFolder(uri: Uri) {
@@ -415,14 +440,22 @@ class MainActivity : AppCompatActivity() {
         startQueue(shuffled, 0, shuffled.first())
     }
 
-    private fun searchOnline(query: String) {
+    private fun searchOnline(query: String, videos: Boolean = false) {
         if (query.isBlank()) return
-        val includeNonMusic = getSharedPreferences("search", MODE_PRIVATE).getBoolean("include_non_music", false)
+        onlineSongs.clear()
+        onlineAdapter.notifyDataSetChanged()
+        val includeNonMusic = videos ||
+            getSharedPreferences("search", MODE_PRIVATE).getBoolean("include_non_music", false)
         findViewById<TextView>(R.id.searchSubtitle).text =
-            if (includeNonMusic) "Searching YouTube…" else "Searching YouTube Music…"
+            when {
+                videos -> "Searching YouTube videos…"
+                includeNonMusic -> "Searching YouTube…"
+                else -> "Searching YouTube Music…"
+            }
         worker.execute {
             val result = runCatching { OnlineClient.search(this, query, includeNonMusic) }
             runOnUiThread {
+                if (localSearchMode || videoSearchMode != videos) return@runOnUiThread
                 result.onSuccess { tracks ->
                     onlineSongs.clear()
                     onlineSongs.addAll(tracks.map {
@@ -431,7 +464,8 @@ class MainActivity : AppCompatActivity() {
                             title = it.title,
                             artist = it.channel,
                             duration = it.durationMillis,
-                            sizeBytes = it.sizeBytes
+                            sizeBytes = it.sizeBytes,
+                            isVideo = videos
                         )
                     })
                     sortSongs(onlineSongs, searchSort)
@@ -439,7 +473,7 @@ class MainActivity : AppCompatActivity() {
                     findViewById<TextView>(R.id.searchSubtitle).text = if (tracks.isEmpty()) {
                         "No results. Try a more specific search."
                     } else {
-                        "${tracks.size} results · tap one to download"
+                        "${tracks.size} results · tap one to download ${if (videos) "a video" else "audio"}"
                     }
                 }.onFailure {
                     findViewById<TextView>(R.id.searchSubtitle).text = "Search failed: ${it.message ?: "unknown error"}"
@@ -485,9 +519,12 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "A download is already in progress", Toast.LENGTH_SHORT).show()
             return
         }
-        val tree = getSharedPreferences("library", MODE_PRIVATE).getString("tree", null)
+        val isVideo = song.isVideo
+        val libraryPreferences = if (isVideo) "video_library" else "library"
+        val folderLabel = if (isVideo) "video" else "music"
+        val tree = getSharedPreferences(libraryPreferences, MODE_PRIVATE).getString("tree", null)
         if (tree == null) {
-            Toast.makeText(this, "Choose a music folder first", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Choose a $folderLabel folder first", Toast.LENGTH_LONG).show()
             showPanel(R.id.settingsPanel)
             return
         }
@@ -499,7 +536,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<RecyclerView>(R.id.onlineList).isEnabled = false
         worker.execute {
             val result = runCatching {
-                OnlineClient.download(this, Uri.parse(tree), song.uri.toString()) { progress, line ->
+                val onProgress: (Int, String) -> Unit = { progress, line ->
                     runOnUiThread {
                         if (!isFinishing && !isDestroyed) {
                             findViewById<ProgressBar>(R.id.downloadProgress).progress = progress
@@ -509,13 +546,18 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                 }
+                if (isVideo) {
+                    OnlineClient.downloadVideo(this, Uri.parse(tree), song.uri.toString(), onProgress)
+                } else {
+                    OnlineClient.download(this, Uri.parse(tree), song.uri.toString(), onProgress)
+                }
             }
             runOnUiThread {
                 downloadInProgress = false
                 findViewById<RecyclerView>(R.id.onlineList).isEnabled = true
                 val success = result.isSuccess
                 val message = if (success) {
-                    "Saved ${result.getOrNull()} to your music folder"
+                    "Saved ${result.getOrNull()} to your $folderLabel folder"
                 } else {
                     "Download failed: ${result.exceptionOrNull()?.message ?: "unknown error"}"
                 }
@@ -523,7 +565,7 @@ class MainActivity : AppCompatActivity() {
                 if (success) {
                     findViewById<ProgressBar>(R.id.downloadProgress).progress = 100
                     findViewById<TextView>(R.id.downloadPercent).text = "100%"
-                    loadFolder(Uri.parse(tree))
+                    if (isVideo) loadVideoFolder(Uri.parse(tree)) else loadFolder(Uri.parse(tree))
                 } else {
                     findViewById<TextView>(R.id.downloadPercent).text = "Failed"
                 }

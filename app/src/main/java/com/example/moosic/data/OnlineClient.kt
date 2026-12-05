@@ -20,7 +20,8 @@ data class OnlineTrack(
     val channel: String,
     val url: String,
     val durationMillis: Long = 0,
-    val sizeBytes: Long = 0
+    val sizeBytes: Long = 0,
+    val thumbnailUrl: String? = null
 )
 
 /** Embedded yt-dlp facade. Calls must be made from a worker thread. */
@@ -35,7 +36,12 @@ object OnlineClient {
     private val youtubeDlLock = Any()
     private var runtimeReady = false
 
-    fun search(context: Context, query: String, includeNonMusic: Boolean = false): List<OnlineTrack> =
+    fun search(
+        context: Context,
+        query: String,
+        includeNonMusic: Boolean = false,
+        videosOnly: Boolean = false
+    ): List<OnlineTrack> =
         synchronized(youtubeDlLock) {
             updateRuntimeIfNeeded(context)
             val searchUrl = if (includeNonMusic) {
@@ -44,7 +50,6 @@ object OnlineClient {
                 "https://music.youtube.com/search?q=${Uri.encode(query.trim())}#songs"
             }
             val request = YoutubeDLRequest(searchUrl)
-                .addOption("--flat-playlist")
                 .addOption("--playlist-end", "10")
                 .addOption("--dump-json")
             val output = YoutubeDL.getInstance().execute(request).out
@@ -62,7 +67,8 @@ object OnlineClient {
                             url = url,
                             durationMillis = (json.optDouble("duration", 0.0).takeIf { it.isFinite() && it > 0 }
                                 ?.times(1000)?.toLong()) ?: 0L,
-                            sizeBytes = json.optLong("filesize_approx", 0L).coerceAtLeast(0)
+                            sizeBytes = approximateFileSize(json, videoDownload = videosOnly),
+                            thumbnailUrl = thumbnailUrl(json, id)
                         )
                     }
                 }
@@ -166,6 +172,84 @@ object OnlineClient {
         "avi" -> "video/x-msvideo"
         "3gp" -> "video/3gpp"
         else -> "video/mp4"
+    }
+
+    private fun approximateFileSize(info: JSONObject, videoDownload: Boolean): Long {
+        val formats = info.optJSONArray("formats")
+        val formatCount = formats?.length() ?: 0
+        fun formatSize(index: Int): Long {
+            val format = formats?.optJSONObject(index) ?: return 0L
+            return sequenceOf("filesize_approx", "filesize")
+                .map { format.optLong(it, 0L) }
+                .firstOrNull { it > 0L } ?: 0L
+        }
+        fun codec(formatIndex: Int, key: String): String =
+            formats?.optJSONObject(formatIndex)?.optString(key)
+                ?.takeUnless { it == "null" }
+                .orEmpty()
+
+        if (!videoDownload) {
+            var bestAudioSize = 0L
+            var bestAudioBitrate = 0.0
+            for (index in 0 until formatCount) {
+                val audioCodec = codec(index, "acodec")
+                if (audioCodec.isBlank() || audioCodec == "none") continue
+                val videoCodec = codec(index, "vcodec")
+                val format = formats?.optJSONObject(index) ?: continue
+                if (videoCodec.isBlank() || videoCodec == "none") {
+                    bestAudioSize = maxOf(bestAudioSize, formatSize(index))
+                    bestAudioBitrate = maxOf(bestAudioBitrate, format.optDouble("tbr", 0.0))
+                } else {
+                    bestAudioBitrate = maxOf(bestAudioBitrate, format.optDouble("abr", 0.0))
+                }
+            }
+            if (bestAudioSize > 0L) return bestAudioSize
+            val durationSeconds = info.optDouble("duration", 0.0)
+            if (durationSeconds > 0.0 && bestAudioBitrate > 0.0) {
+                return (durationSeconds * bestAudioBitrate * 125.0).toLong()
+            }
+            return sequenceOf("filesize_approx", "filesize")
+                .map { info.optLong(it, 0L) }
+                .firstOrNull { it > 0L } ?: 0L
+        }
+
+        val directSize = sequenceOf("filesize_approx", "filesize")
+            .map { info.optLong(it, 0L) }
+            .firstOrNull { it > 0L }
+        if (directSize != null) return directSize
+
+        var bestCombined = 0L
+        var bestVideo = 0L
+        var bestAudio = 0L
+        for (index in 0 until formatCount) {
+            val size = formatSize(index)
+            if (size <= 0L) continue
+            val format = formats?.optJSONObject(index) ?: continue
+            val videoCodec = codec(index, "vcodec")
+            val audioCodec = codec(index, "acodec")
+            if (videoCodec.isNotBlank() && videoCodec != "none") {
+                if (audioCodec.isNotBlank() && audioCodec != "none") {
+                    bestCombined = maxOf(bestCombined, size)
+                } else if (format.optString("ext") == "mp4") {
+                    bestVideo = maxOf(bestVideo, size)
+                }
+            } else if (audioCodec.isNotBlank() && audioCodec != "none" && format.optString("ext") == "m4a") {
+                bestAudio = maxOf(bestAudio, size)
+            }
+        }
+        if (bestCombined > 0L) return bestCombined
+        return if (bestVideo > 0L && bestAudio > 0L) bestVideo + bestAudio else 0L
+    }
+
+    private fun thumbnailUrl(info: JSONObject, videoId: String): String? {
+        info.optString("thumbnail").takeIf { it.isNotBlank() && it != "null" }?.let { return it }
+        val thumbnails = info.optJSONArray("thumbnails") ?: return "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+        return (0 until thumbnails.length())
+            .mapNotNull { thumbnails.optJSONObject(it) }
+            .maxByOrNull { it.optInt("width", 0) * it.optInt("height", 0) }
+            ?.optString("url")
+            ?.takeIf { it.isNotBlank() && it != "null" }
+            ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
     }
 
     private fun updateRuntimeIfNeeded(context: Context) {

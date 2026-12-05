@@ -17,6 +17,7 @@ See [third-party notices](THIRD_PARTY_NOTICES.md) for the embedded downloader's 
 - Keeps playback alive through a media notification with previous/play-pause/next controls.
 - Searches the YouTube Music songs section and downloads audio on-device through embedded `yt-dlp` and FFmpeg runtimes.
 - Searches YouTube videos separately and saves video downloads to the selected video folder.
+- Shows track duration, estimated download size when available, and YouTube preview thumbnails in search results.
 - Searches local music by default and shows all tracks when the query is empty.
 - Sorts library, playlist, and search results by name, file size, or track length when that metadata is available.
 

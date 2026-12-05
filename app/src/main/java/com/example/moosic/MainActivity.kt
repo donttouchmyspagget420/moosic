@@ -14,15 +14,14 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.DocumentsContract
-import android.text.SpannableString
-import android.text.style.ForegroundColorSpan
-import android.text.style.RelativeSizeSpan
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -453,7 +452,9 @@ class MainActivity : AppCompatActivity() {
                 else -> "Searching YouTube Music…"
             }
         worker.execute {
-            val result = runCatching { OnlineClient.search(this, query, includeNonMusic) }
+            val result = runCatching {
+                OnlineClient.search(this, query, includeNonMusic, videosOnly = videos)
+            }
             runOnUiThread {
                 if (localSearchMode || videoSearchMode != videos) return@runOnUiThread
                 result.onSuccess { tracks ->
@@ -465,7 +466,9 @@ class MainActivity : AppCompatActivity() {
                             artist = it.channel,
                             duration = it.durationMillis,
                             sizeBytes = it.sizeBytes,
-                            isVideo = videos
+                            isVideo = videos,
+                            thumbnailUrl = it.thumbnailUrl,
+                            sizeIsApproximate = it.sizeBytes > 0L
                         )
                     })
                     sortSongs(onlineSongs, searchSort)
@@ -732,44 +735,105 @@ private class SongAdapter(
     private val click: (Song) -> Unit,
     private val hold: (Song) -> Unit
 ) : RecyclerView.Adapter<SongAdapter.Holder>() {
-    class Holder(view: TextView) : RecyclerView.ViewHolder(view)
+    class Holder(
+        view: View,
+        val thumbnail: ImageView,
+        val title: TextView,
+        val artist: TextView,
+        val metadata: TextView
+    ) : RecyclerView.ViewHolder(view)
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
         val density = parent.resources.displayMetrics.density
         fun dp(value: Int) = (value * density).toInt()
+        val row = LinearLayout(parent.context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(10), dp(12), dp(10))
+            setBackgroundResource(R.drawable.track_card)
+            layoutParams = RecyclerView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(9) }
+        }
+        val thumbnail = ImageView(parent.context).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(64), dp(64))
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            setBackgroundResource(R.drawable.round_surface)
+            clipToOutline = true
+        }
+        val details = LinearLayout(parent.context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                .apply { marginStart = dp(12) }
+        }
         val title = TextView(parent.context).apply {
             setTextColor(resources.getColor(R.color.text_primary, null))
             textSize = 15f
-            setLineSpacing(dp(3).toFloat(), 1f)
-            setPadding(dp(16), dp(15), dp(16), dp(15))
-            compoundDrawablePadding = dp(13)
-            setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_music_logo, 0, 0, 0)
-            compoundDrawableTintList = ColorStateList.valueOf(resources.getColor(R.color.purple, null))
-            layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                .apply { bottomMargin = dp(9) }
-            setBackgroundResource(R.drawable.track_card)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
         }
-        return Holder(title)
+        val artist = TextView(parent.context).apply {
+            setTextColor(resources.getColor(R.color.text_muted, null))
+            textSize = 13f
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        val metadata = TextView(parent.context).apply {
+            setTextColor(resources.getColor(R.color.text_muted, null))
+            textSize = 11f
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        details.addView(title)
+        details.addView(artist)
+        details.addView(metadata)
+        row.addView(thumbnail)
+        row.addView(details)
+        return Holder(row, thumbnail, title, artist, metadata)
     }
 
     override fun getItemCount() = items.size
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
         val song = items[position]
-        val label = SpannableString("${song.title}\n${song.artist}")
-        val artistStart = song.title.length + 1
-        label.setSpan(ForegroundColorSpan(holder.itemView.resources.getColor(R.color.text_muted, null)), artistStart, label.length, 0)
-        label.setSpan(RelativeSizeSpan(0.84f), artistStart, label.length, 0)
-        (holder.itemView as TextView).apply {
-            text = label
-            setCompoundDrawablesWithIntrinsicBounds(
-                if (song.isVideo) android.R.drawable.ic_media_play else R.drawable.ic_music_logo,
-                0,
-                0,
-                0
-            )
-        }
+        holder.title.text = song.title
+        holder.artist.text = song.artist
+        val duration = song.duration.takeIf { it > 0L }?.let(::formatDuration) ?: "Length unavailable"
+        val size = song.sizeBytes.takeIf { it > 0L }?.let {
+            "${if (song.sizeIsApproximate) "~" else ""}${formatSize(it)}"
+        } ?: "Size unavailable"
+        holder.metadata.text = "$duration · $size"
+        holder.thumbnail.contentDescription = if (song.thumbnailUrl.isNullOrBlank()) null else "${song.title} preview"
+        ThumbnailLoader.bind(
+            holder.thumbnail,
+            song.thumbnailUrl,
+            if (song.isVideo) android.R.drawable.ic_media_play else R.drawable.ic_music_logo
+        )
         holder.itemView.setOnClickListener { click(song) }
         holder.itemView.setOnLongClickListener { hold(song); true }
+    }
+
+    private fun formatDuration(milliseconds: Long): String {
+        val totalSeconds = milliseconds / 1000L
+        val seconds = totalSeconds % 60L
+        val minutes = totalSeconds / 60L
+        return if (minutes >= 60L) {
+            "%d:%02d:%02d".format(minutes / 60L, minutes % 60L, seconds)
+        } else {
+            "%d:%02d".format(minutes, seconds)
+        }
+    }
+
+    private fun formatSize(bytes: Long): String {
+        val units = arrayOf("B", "KB", "MB", "GB", "TB")
+        var size = bytes.toDouble()
+        var unit = 0
+        while (size >= 1024.0 && unit < units.lastIndex) {
+            size /= 1024.0
+            unit++
+        }
+        return if (unit == 0) "$bytes ${units[unit]}" else "%.1f %s".format(size, units[unit])
     }
 }

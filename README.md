@@ -12,6 +12,7 @@ See [third-party notices](THIRD_PARTY_NOTICES.md) for the embedded downloader's 
 - Open the play queue to jump between tracks, shuffle it, and drag tracks to reorder them.
 - Play local videos in an in-app video player, using the same queue controls as music.
 - Seek through audio and video.
+- Adjust the device audio equalizer and apply a saved loudness boost to playback.
 - Create playlists by long-pressing a track and entering a playlist name.
 - Keeps playback alive through a media notification with previous/play-pause/next controls.
 - Searches the YouTube Music songs section and downloads audio on-device through embedded `yt-dlp` and FFmpeg runtimes.
@@ -48,4 +49,5 @@ The initial APK is considerably larger because it contains native runtimes for s
 - **Settings** contains music and video folder selection and download-location guidance.
 - Tap the purple mini-player to open the full now-playing view.
 - Use the seek bar in the full music player or the video player's built-in controls to jump through media.
+- Open **Audio settings** from the full music player to enable the device equalizer and adjust per-band levels or loudness boost.
 - Open the queue from the top-right control in the full player. Tap a queue track to play it, use **Shuffle queue**, or drag its handle to move it. The current track is highlighted.

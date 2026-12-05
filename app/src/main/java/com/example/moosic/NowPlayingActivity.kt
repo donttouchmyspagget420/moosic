@@ -61,6 +61,9 @@ class NowPlayingActivity : AppCompatActivity() {
             insets
         }
         findViewById<ImageButton>(R.id.fullBack).setOnClickListener { finish() }
+        findViewById<ImageButton>(R.id.openEqualizer).setOnClickListener {
+            startActivity(Intent(this, EqualizerActivity::class.java))
+        }
         findViewById<ImageButton>(R.id.fullPrevious).setOnClickListener { command(PlayerService.ACTION_PREVIOUS) }
         findViewById<ImageButton>(R.id.fullPlay).setOnClickListener { command(PlayerService.ACTION_TOGGLE) }
         findViewById<ImageButton>(R.id.fullNext).setOnClickListener { command(PlayerService.ACTION_NEXT) }

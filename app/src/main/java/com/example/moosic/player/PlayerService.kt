@@ -5,6 +5,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.media.audiofx.Equalizer
+import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.os.Binder
 import android.os.Build
@@ -18,12 +20,14 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import com.example.moosic.MainActivity
 import com.example.moosic.R
 import org.json.JSONArray
 import org.json.JSONObject
 
+@OptIn(UnstableApi::class)
 class PlayerService : Service() {
     companion object {
         const val ACTION_PLAY = "com.example.moosic.PLAY"
@@ -50,6 +54,7 @@ class PlayerService : Service() {
 
         private const val CHANNEL = "playback"
         private const val NOTIFICATION_ID = 11
+        private const val EFFECT_PREFERENCES = "audio_effects"
     }
 
     inner class PlaybackBinder : Binder() {
@@ -64,6 +69,9 @@ class PlayerService : Service() {
     private val videos = arrayListOf<Boolean>()
     private var index = 0
     private lateinit var playbackPlayer: ExoPlayer
+    private var equalizer: Equalizer? = null
+    private var loudnessEnhancer: LoudnessEnhancer? = null
+    private var effectsSessionId = 0
 
     private val progressTicker = object : Runnable {
         override fun run() {
@@ -82,6 +90,10 @@ class PlayerService : Service() {
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             publish(if (playbackState == Player.STATE_ENDED && queue.size == 1) "Track finished" else null)
+        }
+
+        override fun onAudioSessionIdChanged(audioSessionId: Int) {
+            attachAudioEffects(audioSessionId)
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -393,6 +405,86 @@ class PlayerService : Service() {
 
     fun getAudioPlayer(): ExoPlayer = playbackPlayer
 
+    fun equalizerBandCount(): Int = runCatching { equalizer?.numberOfBands?.toInt() ?: 0 }.getOrDefault(0)
+
+    fun equalizerBandLevelRange(): ShortArray? = runCatching { equalizer?.bandLevelRange }.getOrNull()
+
+    fun equalizerCenterFrequency(band: Int): Int? = runCatching {
+        equalizer?.getCenterFreq(band.toShort())
+    }.getOrNull()
+
+    fun equalizerBandLevel(band: Int): Int = runCatching {
+        equalizer?.getBandLevel(band.toShort())?.toInt() ?: 0
+    }.getOrDefault(0)
+
+    fun isEqualizerEnabled(): Boolean = getSharedPreferences(EFFECT_PREFERENCES, MODE_PRIVATE)
+        .getBoolean("enabled", false)
+
+    fun setEqualizerEnabled(enabled: Boolean) {
+        getSharedPreferences(EFFECT_PREFERENCES, MODE_PRIVATE).edit().putBoolean("enabled", enabled).apply()
+        runCatching { equalizer?.enabled = enabled }
+    }
+
+    fun setEqualizerBandLevel(band: Int, level: Int) {
+        val preferences = getSharedPreferences(EFFECT_PREFERENCES, MODE_PRIVATE)
+        val range = runCatching { equalizer?.bandLevelRange }.getOrNull()
+        val boundedLevel = level.coerceIn(
+            range?.getOrNull(0)?.toInt() ?: Short.MIN_VALUE.toInt(),
+            range?.getOrNull(1)?.toInt() ?: Short.MAX_VALUE.toInt()
+        )
+        preferences.edit().putInt("band:$band", boundedLevel).apply()
+        runCatching { equalizer?.setBandLevel(band.toShort(), boundedLevel.toShort()) }
+    }
+
+    fun loudnessGain(): Int = getSharedPreferences(EFFECT_PREFERENCES, MODE_PRIVATE)
+        .getInt("loudness_gain", 0)
+
+    fun setLoudnessGain(gain: Int) {
+        val boundedGain = gain.coerceIn(0, 1200)
+        getSharedPreferences(EFFECT_PREFERENCES, MODE_PRIVATE).edit()
+            .putInt("loudness_gain", boundedGain)
+            .apply()
+        runCatching {
+            loudnessEnhancer?.setTargetGain(boundedGain)
+            loudnessEnhancer?.enabled = boundedGain > 0
+        }
+    }
+
+    private fun attachAudioEffects(audioSessionId: Int) {
+        if (audioSessionId <= 0 || effectsSessionId == audioSessionId) return
+        releaseAudioEffects()
+        effectsSessionId = audioSessionId
+        val preferences = getSharedPreferences(EFFECT_PREFERENCES, MODE_PRIVATE)
+        equalizer = runCatching { Equalizer(0, audioSessionId) }.getOrNull()?.also { effect ->
+            runCatching {
+                val range = effect.bandLevelRange
+                repeat(effect.numberOfBands.toInt()) { band ->
+                    val level = preferences.getInt("band:$band", effect.getBandLevel(band.toShort()).toInt())
+                    effect.setBandLevel(
+                        band.toShort(),
+                        level.coerceIn(range[0].toInt(), range[1].toInt()).toShort()
+                    )
+                }
+                effect.enabled = preferences.getBoolean("enabled", false)
+            }
+        }
+        loudnessEnhancer = runCatching { LoudnessEnhancer(audioSessionId) }.getOrNull()?.also { effect ->
+            runCatching {
+                val gain = preferences.getInt("loudness_gain", 0).coerceIn(0, 1200)
+                effect.setTargetGain(gain)
+                effect.enabled = gain > 0
+            }
+        }
+    }
+
+    private fun releaseAudioEffects() {
+        runCatching { equalizer?.release() }
+        runCatching { loudnessEnhancer?.release() }
+        equalizer = null
+        loudnessEnhancer = null
+        effectsSessionId = 0
+    }
+
     fun currentIsVideo(): Boolean = videos.getOrElse(currentQueueIndex()) { false }
 
     private fun currentQueueIndex(): Int =
@@ -406,6 +498,7 @@ class PlayerService : Service() {
         if (::playbackPlayer.isInitialized) {
             persistQueue()
             playbackPlayer.removeListener(playerListener)
+            releaseAudioEffects()
             playbackPlayer.release()
         }
         super.onDestroy()

@@ -25,6 +25,18 @@
             app:tint="@color/text_primary" />
 
         <ImageButton
+            android:id="@+id/openEqualizer"
+            android:layout_width="48dp"
+            android:layout_height="match_parent"
+            android:layout_gravity="end"
+            android:layout_marginEnd="48dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Audio settings"
+            android:padding="12dp"
+            android:src="@android:drawable/ic_menu_manage"
+            app:tint="@color/text_primary" />
+
+        <ImageButton
             android:id="@+id/openQueue"
             android:layout_width="48dp"
             android:layout_height="match_parent"

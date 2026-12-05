@@ -116,8 +116,44 @@
 
     <LinearLayout
         android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="18dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/fullPosition"
+            android:layout_width="42dp"
+            android:layout_height="wrap_content"
+            android:gravity="start"
+            android:text="0:00"
+            android:textColor="@color/text_muted"
+            android:textSize="11sp" />
+
+        <SeekBar
+            android:id="@+id/fullTimeline"
+            android:layout_width="0dp"
+            android:layout_height="32dp"
+            android:layout_weight="1"
+            android:max="1"
+            android:progress="0"
+            android:progressTint="@color/purple"
+            android:thumbTint="@color/purple" />
+
+        <TextView
+            android:id="@+id/fullDuration"
+            android:layout_width="42dp"
+            android:layout_height="wrap_content"
+            android:gravity="end"
+            android:text="0:00"
+            android:textColor="@color/text_muted"
+            android:textSize="11sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
         android:layout_height="84dp"
-        android:layout_marginTop="19dp"
+        android:layout_marginTop="9dp"
         android:gravity="center"
         android:orientation="horizontal">
 

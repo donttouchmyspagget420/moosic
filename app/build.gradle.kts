@@ -41,6 +41,8 @@ dependencies {
     implementation(libs.androidx.recyclerview)
     implementation(libs.youtubedl.android)
     implementation(libs.youtubedl.ffmpeg)
+    implementation(libs.media3.exoplayer)
+    implementation(libs.media3.ui)
     implementation(libs.androidx.core.ktx)
     implementation(libs.material)
     testImplementation(libs.junit)

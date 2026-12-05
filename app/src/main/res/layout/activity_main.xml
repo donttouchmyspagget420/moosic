@@ -81,6 +81,7 @@
                 android:textStyle="bold" />
 
             <TextView
+                android:id="@+id/libraryTitle"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="3dp"
@@ -97,6 +98,36 @@
                 android:text="Choose a folder to find your music"
                 android:textColor="@color/text_muted"
                 android:textSize="14sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:layout_marginTop="11dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/libraryMusicTab"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:background="@drawable/round_purple"
+                    android:backgroundTint="@null"
+                    android:text="Music"
+                    android:textAllCaps="false"
+                    android:textColor="@color/text_primary" />
+
+                <Button
+                    android:id="@+id/libraryVideoTab"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/round_surface"
+                    android:backgroundTint="@null"
+                    android:text="Videos"
+                    android:textAllCaps="false"
+                    android:textColor="@color/text_muted" />
+            </LinearLayout>
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -172,6 +203,7 @@
                     android:paddingHorizontal="28dp">
 
                     <ImageView
+                        android:id="@+id/libraryEmptyIcon"
                         android:layout_width="72dp"
                         android:layout_height="72dp"
                         android:background="@drawable/round_surface"
@@ -181,6 +213,7 @@
                         app:tint="@color/purple" />
 
                     <TextView
+                        android:id="@+id/libraryEmptyTitle"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="18dp"
@@ -191,6 +224,7 @@
                         android:textStyle="bold" />
 
                     <TextView
+                        android:id="@+id/libraryEmptyDescription"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="7dp"
@@ -397,12 +431,17 @@
                 android:paddingBottom="12dp" />
         </LinearLayout>
 
-        <LinearLayout
+        <ScrollView
             android:id="@+id/settingsPanel"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:orientation="vertical"
+            android:fillViewport="true"
             android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
 
             <TextView
                 android:layout_width="wrap_content"
@@ -468,6 +507,43 @@
                     android:textColor="@color/text_primary" />
             </LinearLayout>
 
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/round_surface"
+                android:orientation="vertical"
+                android:padding="18dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Video folder"
+                    android:textColor="@color/text_primary"
+                    android:textSize="17sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="5dp"
+                    android:text="Videos use a separate folder and separate playlists from your music."
+                    android:textColor="@color/text_muted"
+                    android:textSize="13sp" />
+
+                <Button
+                    android:id="@+id/settingsVideoFolder"
+                    android:layout_width="match_parent"
+                    android:layout_height="50dp"
+                    android:layout_marginTop="16dp"
+                    android:background="@drawable/round_purple"
+                    android:backgroundTint="@null"
+                    android:fontFamily="sans-serif-medium"
+                    android:text="Choose video folder"
+                    android:textAllCaps="false"
+                    android:textColor="@color/text_primary" />
+            </LinearLayout>
+
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -478,7 +554,8 @@
                 android:text="Tip: select your Music folder or a Downloads folder. You can change it any time."
                 android:textColor="@color/text_muted"
                 android:textSize="13sp" />
-        </LinearLayout>
+            </LinearLayout>
+        </ScrollView>
     </FrameLayout>
 
     <LinearLayout

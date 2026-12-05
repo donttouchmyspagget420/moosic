@@ -7,5 +7,6 @@ data class Song(
     val title: String,
     val artist: String = "Local file",
     val duration: Long = 0,
-    val sizeBytes: Long = 0
+    val sizeBytes: Long = 0,
+    val isVideo: Boolean = false
 )

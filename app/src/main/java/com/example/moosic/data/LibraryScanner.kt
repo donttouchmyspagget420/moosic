@@ -6,9 +6,21 @@ import android.net.Uri
 import android.provider.DocumentsContract
 
 object LibraryScanner {
-    private val extensions = setOf("mp3", "m4a", "aac", "flac", "ogg", "wav", "opus")
+    private val audioExtensions = setOf("mp3", "m4a", "aac", "flac", "ogg", "wav", "opus")
+    private val videoExtensions = setOf("mp4", "m4v", "mkv", "webm", "mov", "avi", "3gp", "mpeg", "mpg", "ts")
 
-    fun scan(resolver: ContentResolver, tree: Uri): List<Song> {
+    fun scan(resolver: ContentResolver, tree: Uri): List<Song> =
+        scanMedia(resolver, tree, audioExtensions, isVideo = false)
+
+    fun scanVideos(resolver: ContentResolver, tree: Uri): List<Song> =
+        scanMedia(resolver, tree, videoExtensions, isVideo = true)
+
+    private fun scanMedia(
+        resolver: ContentResolver,
+        tree: Uri,
+        extensions: Set<String>,
+        isVideo: Boolean
+    ): List<Song> {
         val result = mutableListOf<Song>()
 
         fun visit(uri: Uri) {
@@ -33,7 +45,7 @@ object LibraryScanner {
                         visit(DocumentsContract.buildChildDocumentsUriUsingTree(tree, id))
                     } else if (name.substringAfterLast('.', "").lowercase() in extensions) {
                         val fileTitle = name.substringBeforeLast('.')
-                        val metadata = readMetadata(resolver, child, fileTitle)
+                        val metadata = readMetadata(resolver, child, fileTitle, isVideo)
                         val size = if (sizeColumn >= 0 && !cursor.isNull(sizeColumn)) {
                             cursor.getLong(sizeColumn).coerceAtLeast(0)
                         } else 0L
@@ -42,7 +54,8 @@ object LibraryScanner {
                             title = metadata.title,
                             artist = metadata.artist,
                             duration = metadata.duration,
-                            sizeBytes = size
+                            sizeBytes = size,
+                            isVideo = isVideo
                         )
                     }
                 }
@@ -54,23 +67,29 @@ object LibraryScanner {
         return result.sortedBy { it.title.lowercase() }
     }
 
-    private fun readMetadata(resolver: ContentResolver, uri: Uri, fileTitle: String): AudioMetadata {
+    private fun readMetadata(
+        resolver: ContentResolver,
+        uri: Uri,
+        fileTitle: String,
+        isVideo: Boolean
+    ): AudioMetadata {
         val retriever = MediaMetadataRetriever()
+        val fallbackArtist = if (isVideo) "Video file" else "Local file"
         return try {
-            val descriptor = resolver.openFileDescriptor(uri, "r") ?: return AudioMetadata(fileTitle)
+            val descriptor = resolver.openFileDescriptor(uri, "r") ?: return AudioMetadata(fileTitle, fallbackArtist)
             descriptor.use {
                 retriever.setDataSource(it.fileDescriptor)
                 AudioMetadata(
                     title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
                         ?.takeIf(String::isNotBlank) ?: fileTitle,
                     artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
-                        ?.takeIf(String::isNotBlank) ?: "Local file",
+                        ?.takeIf(String::isNotBlank) ?: fallbackArtist,
                     duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                         ?.toLongOrNull()?.coerceAtLeast(0) ?: 0L
                 )
             }
         } catch (_: Exception) {
-            AudioMetadata(fileTitle)
+            AudioMetadata(fileTitle, fallbackArtist)
         } finally {
             runCatching { retriever.release() }
         }

@@ -18,7 +18,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.example.moosic.player.PlayerService
 
-private data class QueueTrack(val uri: String, val title: String, val artist: String)
+private data class QueueTrack(val uri: String, val title: String, val artist: String, val isVideo: Boolean)
 
 class QueueActivity : AppCompatActivity() {
     private val tracks = mutableListOf<QueueTrack>()
@@ -30,6 +30,7 @@ class QueueActivity : AppCompatActivity() {
             val uris = intent?.getStringArrayListExtra(PlayerService.EXTRA_URIS).orEmpty()
             val titles = intent?.getStringArrayListExtra(PlayerService.EXTRA_TITLES).orEmpty()
             val artists = intent?.getStringArrayListExtra(PlayerService.EXTRA_ARTISTS).orEmpty()
+            val videos = intent?.getBooleanArrayExtra(PlayerService.EXTRA_VIDEOS) ?: booleanArrayOf()
             val currentIndex = intent?.getIntExtra(PlayerService.EXTRA_INDEX, -1) ?: -1
 
             tracks.clear()
@@ -37,7 +38,8 @@ class QueueActivity : AppCompatActivity() {
                 tracks += QueueTrack(
                     uri = uri,
                     title = titles.getOrNull(index)?.takeIf(String::isNotBlank) ?: "Unknown track",
-                    artist = artists.getOrNull(index)?.takeIf(String::isNotBlank) ?: "Local file"
+                    artist = artists.getOrNull(index)?.takeIf(String::isNotBlank) ?: "Local file",
+                    isVideo = videos.getOrElse(index) { false }
                 )
             }
             queueAdapter.setCurrentIndex(currentIndex)
@@ -96,6 +98,9 @@ class QueueActivity : AppCompatActivity() {
                         .setAction(PlayerService.ACTION_PLAY_INDEX)
                         .putExtra(PlayerService.EXTRA_INDEX, index)
                 )
+                if (tracks.getOrNull(index)?.isVideo == true) {
+                    startActivity(Intent(this, VideoPlayerActivity::class.java))
+                }
             },
             onDragStart = { holder -> dragHelper.startDrag(holder) },
             onReorder = { from, to ->

@@ -5,14 +5,20 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
-import android.media.AudioManager
-import android.media.MediaPlayer
 import android.net.Uri
+import android.os.Binder
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import androidx.core.app.NotificationCompat
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
 import com.example.moosic.MainActivity
 import com.example.moosic.R
 import org.json.JSONArray
@@ -25,83 +31,139 @@ class PlayerService : Service() {
         const val ACTION_NEXT = "com.example.moosic.NEXT"
         const val ACTION_PREVIOUS = "com.example.moosic.PREVIOUS"
         const val ACTION_STATE = "com.example.moosic.STATE"
+        const val ACTION_PROGRESS = "com.example.moosic.PROGRESS"
         const val ACTION_REQUEST_STATE = "com.example.moosic.REQUEST_STATE"
         const val ACTION_PLAY_INDEX = "com.example.moosic.PLAY_INDEX"
         const val ACTION_MOVE_QUEUE = "com.example.moosic.MOVE_QUEUE"
         const val ACTION_SHUFFLE_QUEUE = "com.example.moosic.SHUFFLE_QUEUE"
+        const val ACTION_SEEK = "com.example.moosic.SEEK"
         const val EXTRA_URIS = "uris"
         const val EXTRA_INDEX = "index"
         const val EXTRA_TITLES = "titles"
         const val EXTRA_ARTISTS = "artists"
+        const val EXTRA_VIDEOS = "videos"
+        const val EXTRA_IS_VIDEO = "isVideo"
         const val EXTRA_FROM = "from"
         const val EXTRA_TO = "to"
+        const val EXTRA_POSITION = "position"
+        const val EXTRA_DURATION = "duration"
 
         private const val CHANNEL = "playback"
         private const val NOTIFICATION_ID = 11
     }
 
-    private var player: MediaPlayer? = null
-    private var queue = arrayListOf<String>()
-    private var titles = arrayListOf<String>()
-    private var artists = arrayListOf<String>()
-    private var index = 0
-    private var preparing = false
-    private var resumeAfterFocus = false
-    private var focusRequest: Any? = null
-    private val audioManager by lazy { getSystemService(AudioManager::class.java) }
+    inner class PlaybackBinder : Binder() {
+        fun service(): PlayerService = this@PlayerService
+    }
 
-    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
-        when (change) {
-            AudioManager.AUDIOFOCUS_LOSS -> {
-                resumeAfterFocus = false
-                pausePlayback()
-            }
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                resumeAfterFocus = player?.isPlaying == true
-                if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) pausePlayback()
-                else player?.setVolume(0.25f, 0.25f)
-            }
-            AudioManager.AUDIOFOCUS_GAIN -> {
-                player?.setVolume(1f, 1f)
-                if (resumeAfterFocus) player?.start()
-                resumeAfterFocus = false
-                publish()
+    private val binder = PlaybackBinder()
+    private val handler = Handler(Looper.getMainLooper())
+    private val queue = arrayListOf<String>()
+    private val titles = arrayListOf<String>()
+    private val artists = arrayListOf<String>()
+    private val videos = arrayListOf<Boolean>()
+    private var index = 0
+    private lateinit var playbackPlayer: ExoPlayer
+
+    private val progressTicker = object : Runnable {
+        override fun run() {
+            if (playbackPlayer.isPlaying) {
+                sendProgress()
+                handler.postDelayed(this, 500)
             }
         }
     }
 
+    private val playerListener = object : Player.Listener {
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            index = playbackPlayer.currentMediaItemIndex.coerceAtLeast(0)
+            publish()
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            publish(if (playbackState == Player.STATE_ENDED && queue.size == 1) "Track finished" else null)
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            updateProgressTicker()
+            publish()
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            publish("Can't play this track: ${error.message ?: "unsupported media"}")
+        }
+
+    }
+
     override fun onCreate() {
         super.onCreate()
-        restoreQueue()
         createChannel()
+        playbackPlayer = ExoPlayer.Builder(this)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build(),
+                true
+            )
+            .build()
+        playbackPlayer.addListener(playerListener)
+        restoreQueue()
+        if (queue.isNotEmpty()) playbackPlayer.setMediaItems(mediaItems(), index, 0L)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_PLAY -> {
-                queue = intent.getStringArrayListExtra(EXTRA_URIS) ?: arrayListOf()
-                titles = intent.getStringArrayListExtra(EXTRA_TITLES) ?: arrayListOf()
-                artists = intent.getStringArrayListExtra(EXTRA_ARTISTS) ?: arrayListOf()
+                queue.clear()
+                queue.addAll(intent.getStringArrayListExtra(EXTRA_URIS).orEmpty())
+                titles.clear()
+                titles.addAll(intent.getStringArrayListExtra(EXTRA_TITLES).orEmpty())
+                artists.clear()
+                artists.addAll(intent.getStringArrayListExtra(EXTRA_ARTISTS).orEmpty())
+                videos.clear()
+                intent.getBooleanArrayExtra(EXTRA_VIDEOS)?.forEach { videos.add(it) }
+                while (titles.size < queue.size) titles.add("")
+                while (artists.size < queue.size) artists.add("")
+                while (videos.size < queue.size) videos.add(false)
                 index = intent.getIntExtra(EXTRA_INDEX, 0).coerceIn(0, (queue.size - 1).coerceAtLeast(0))
-                startTrack()
+                if (queue.isEmpty()) {
+                    playbackPlayer.clearMediaItems()
+                } else {
+                    playbackPlayer.setMediaItems(mediaItems(), index, 0L)
+                    playbackPlayer.prepare()
+                    playbackPlayer.play()
+                }
+                publish(if (queue.isEmpty()) "Choose a track to start playback" else "Loading track…")
             }
             ACTION_TOGGLE -> {
-                val current = player
-                when {
-                    current == null && queue.isNotEmpty() -> startTrack()
-                    current?.isPlaying == true -> pausePlayback()
-                    current != null && !preparing -> requestFocusAndPlay(current)
+                if (queue.isNotEmpty()) {
+                    if (playbackPlayer.isPlaying || playbackPlayer.playWhenReady) playbackPlayer.pause()
+                    else {
+                        if (playbackPlayer.playbackState == Player.STATE_IDLE) playbackPlayer.prepare()
+                        playbackPlayer.play()
+                    }
+                    publish()
                 }
             }
             ACTION_NEXT -> move(1)
             ACTION_PREVIOUS -> move(-1)
+            ACTION_SEEK -> {
+                if (queue.isNotEmpty()) {
+                    val position = intent.getLongExtra(EXTRA_POSITION, 0L).coerceAtLeast(0)
+                    playbackPlayer.seekTo(position)
+                    publish()
+                }
+            }
             ACTION_REQUEST_STATE -> if (queue.isNotEmpty()) publish() else stopSelf(startId)
             ACTION_PLAY_INDEX -> {
                 val requested = intent.getIntExtra(EXTRA_INDEX, -1)
                 if (requested in queue.indices) {
                     index = requested
-                    startTrack()
+                    playbackPlayer.seekTo(requested, 0L)
+                    if (playbackPlayer.playbackState == Player.STATE_IDLE) playbackPlayer.prepare()
+                    playbackPlayer.play()
+                    publish("Loading track…")
                 }
             }
             ACTION_MOVE_QUEUE -> {
@@ -117,136 +179,138 @@ class PlayerService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun startTrack() {
-        if (queue.isEmpty()) {
-            publish("Choose a track to start playback")
-            stopSelf()
-            return
-        }
-
-        releasePlayer()
-        val attrs = AudioAttributes.Builder()
-            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-            .setUsage(AudioAttributes.USAGE_MEDIA)
-            .build()
-
-        try {
-            requestAudioFocus(attrs)
-            preparing = true
-            val nextPlayer = MediaPlayer()
-            player = nextPlayer
-            nextPlayer.setAudioAttributes(attrs)
-            nextPlayer.setOnPreparedListener { prepared ->
-                if (prepared !== player) return@setOnPreparedListener
-                preparing = false
-                prepared.start()
-                publish()
-            }
-            nextPlayer.setOnCompletionListener { if (queue.size > 1) move(1) else publish("Track finished") }
-            nextPlayer.setOnErrorListener { failedPlayer, what, extra ->
-                if (failedPlayer === player) {
-                    preparing = false
-                    releasePlayer()
-                    publish("Can't play this track (error $what/$extra)")
-                }
-                true
-            }
-            nextPlayer.setDataSource(this, Uri.parse(queue[index]))
-            nextPlayer.prepareAsync()
-            publish("Loading track…")
-        } catch (error: Exception) {
-            preparing = false
-            releasePlayer()
-            publish("Can't open this track: ${error.message ?: error.javaClass.simpleName}")
-        }
-    }
-
-    private fun requestAudioFocus(attrs: AudioAttributes) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                .setAudioAttributes(attrs)
-                .setOnAudioFocusChangeListener(audioFocusListener)
-                .setWillPauseWhenDucked(true)
-                .build()
-            focusRequest = request
-            audioManager.requestAudioFocus(request)
-        } else {
-            @Suppress("DEPRECATION")
-            audioManager.requestAudioFocus(audioFocusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
-        }
-    }
-
-    private fun requestFocusAndPlay(current: MediaPlayer) {
-        val attrs = AudioAttributes.Builder()
-            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-            .setUsage(AudioAttributes.USAGE_MEDIA)
-            .build()
-        requestAudioFocus(attrs)
-        runCatching { current.start() }
-            .onSuccess { publish() }
-            .onFailure { publish("Can't resume playback: ${it.message ?: "player is not ready"}") }
-    }
-
-    private fun pausePlayback() {
-        runCatching { player?.pause() }
-        publish()
-    }
-
     private fun move(delta: Int) {
         if (queue.isEmpty()) return
-        index = (index + delta + queue.size) % queue.size
-        startTrack()
+        val next = (currentQueueIndex() + delta + queue.size) % queue.size
+        index = next
+        playbackPlayer.seekTo(next, 0L)
+        if (playbackPlayer.playbackState == Player.STATE_IDLE) playbackPlayer.prepare()
+        playbackPlayer.play()
+        publish("Loading track…")
     }
 
     private fun moveQueue(from: Int, to: Int) {
         if (from !in queue.indices || to !in queue.indices || from == to) return
-        val current = index
+        val current = currentQueueIndex()
         moveEntry(queue, from, to)
         moveEntry(titles, from, to)
         moveEntry(artists, from, to)
-        if (from < current && to >= current) index--
-        else if (from > current && to <= current) index++
-        else if (from == current) index = to
+        moveEntry(videos, from, to)
+        playbackPlayer.moveMediaItem(from, to)
+        index = when {
+            from == current -> to
+            from < current && to >= current -> current - 1
+            from > current && to <= current -> current + 1
+            else -> current
+        }
     }
 
     private fun shuffleQueue() {
         if (queue.size < 2) return
+        val currentPosition = playbackPlayer.currentPosition
+        val wasPlaying = playbackPlayer.playWhenReady
         val order = queue.indices.toMutableList().apply { shuffle() }
-        val oldIndex = index
-        queue = ArrayList(order.map(queue::get))
-        titles = ArrayList(order.map { titles.getOrElse(it) { "" } })
-        artists = ArrayList(order.map { artists.getOrElse(it) { "" } })
+        val oldIndex = currentQueueIndex()
+        val oldQueues = queue.toList()
+        val oldTitles = titles.toList()
+        val oldArtists = artists.toList()
+        val oldVideos = videos.toList()
+        queue.clear()
+        titles.clear()
+        artists.clear()
+        videos.clear()
+        order.forEach { oldIndexInQueue ->
+            queue.add(oldQueues[oldIndexInQueue])
+            titles.add(oldTitles.getOrElse(oldIndexInQueue) { "" })
+            artists.add(oldArtists.getOrElse(oldIndexInQueue) { "" })
+            videos.add(oldVideos.getOrElse(oldIndexInQueue) { false })
+        }
         index = order.indexOf(oldIndex).coerceAtLeast(0)
+        playbackPlayer.setMediaItems(mediaItems(), index, currentPosition)
+        playbackPlayer.prepare()
+        playbackPlayer.playWhenReady = wasPlaying
+    }
+
+    private fun mediaItems(): List<MediaItem> = queue.mapIndexed { itemIndex, uri ->
+        MediaItem.Builder()
+            .setUri(Uri.parse(uri))
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(titles.getOrElse(itemIndex) { "" })
+                    .setArtist(artists.getOrElse(itemIndex) { "" })
+                    .build()
+            )
+            .build()
     }
 
     private fun moveEntry(values: ArrayList<String>, from: Int, to: Int) {
-        if (from !in values.indices || to !in values.indices) return
         val value = values.removeAt(from)
         values.add(to, value)
     }
 
-    private fun releasePlayer() {
-        player?.setOnPreparedListener(null)
-        player?.setOnCompletionListener(null)
-        player?.setOnErrorListener(null)
-        runCatching { player?.release() }
-        player = null
-        preparing = false
+    private fun moveEntry(values: ArrayList<Boolean>, from: Int, to: Int) {
+        val value = values.removeAt(from)
+        values.add(to, value)
+    }
+
+    private fun persistQueue() {
+        val entries = JSONArray()
+        queue.forEachIndexed { queueIndex, uri ->
+            entries.put(
+                JSONObject()
+                    .put("uri", uri)
+                    .put("title", titles.getOrNull(queueIndex).orEmpty())
+                    .put("artist", artists.getOrNull(queueIndex).orEmpty())
+                    .put("video", videos.getOrElse(queueIndex) { false })
+            )
+        }
+        getSharedPreferences("player", MODE_PRIVATE).edit()
+            .putString("queue", entries.toString())
+            .putInt("queueIndex", index)
+            .apply()
+    }
+
+    private fun restoreQueue() {
+        val state = getSharedPreferences("player", MODE_PRIVATE)
+        val savedEntries = runCatching { JSONArray(state.getString("queue", "[]")) }.getOrNull()
+            ?: return
+        for (entryIndex in 0 until savedEntries.length()) {
+            val entry = savedEntries.optJSONObject(entryIndex) ?: continue
+            val uri = entry.optString("uri").takeIf(String::isNotBlank) ?: continue
+            queue.add(uri)
+            titles.add(entry.optString("title"))
+            artists.add(entry.optString("artist"))
+            videos.add(entry.optBoolean("video", false))
+        }
+        index = state.getInt("queueIndex", 0).coerceIn(0, (queue.size - 1).coerceAtLeast(0))
     }
 
     private fun publish(message: String? = null) {
+        if (!::playbackPlayer.isInitialized) return
+        index = currentQueueIndex()
         persistQueue()
-        val playing = player?.isPlaying == true
+        val playing = playbackPlayer.isPlaying
+        val preparing = playbackPlayer.playbackState == Player.STATE_BUFFERING
         val title = titles.getOrElse(index) { "moosic" }
         val artist = artists.getOrElse(index) { "Your music" }
-        val status = message ?: if (preparing) "Loading track…" else if (playing) "Playing" else "Paused"
+        val isVideo = videos.getOrElse(index) { false }
+        val status = message ?: when {
+            preparing -> "Loading track…"
+            playing -> "Playing"
+            playbackPlayer.playbackState == Player.STATE_ENDED -> "Track finished"
+            else -> "Paused"
+        }
         getSharedPreferences("player", MODE_PRIVATE).edit()
             .putString("title", title)
             .putString("artist", artist)
             .putString("status", status)
             .putBoolean("playing", playing)
             .putBoolean("preparing", preparing)
+            .putBoolean("isVideo", isVideo)
+            .putLong("position", playbackPlayer.currentPosition.coerceAtLeast(0L))
+            .putLong("duration", playbackPlayer.duration.takeIf { it != C.TIME_UNSET }?.coerceAtLeast(0L) ?: 0L)
             .apply()
+
         val notification = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentTitle(title)
@@ -267,53 +331,49 @@ class PlayerService : Service() {
                 )
             )
             .build()
-
         startForeground(NOTIFICATION_ID, notification)
+        sendBroadcast(stateIntent(title, artist, status, playing, preparing, isVideo, includeQueue = true))
+        updateProgressTicker()
+    }
+
+    private fun stateIntent(
+        title: String,
+        artist: String,
+        status: String,
+        playing: Boolean,
+        preparing: Boolean,
+        isVideo: Boolean,
+        includeQueue: Boolean
+    ): Intent = Intent(ACTION_STATE).setPackage(packageName)
+        .putExtra("title", title)
+        .putExtra("artist", artist)
+        .putExtra("status", status)
+        .putExtra("playing", playing)
+        .putExtra("preparing", preparing)
+        .putExtra(EXTRA_IS_VIDEO, isVideo)
+        .putExtra(EXTRA_INDEX, index)
+        .putExtra(EXTRA_POSITION, playbackPlayer.currentPosition.coerceAtLeast(0L))
+        .putExtra(EXTRA_DURATION, playbackPlayer.duration.takeIf { it != C.TIME_UNSET }?.coerceAtLeast(0L) ?: 0L)
+        .apply {
+            if (includeQueue) {
+                putStringArrayListExtra(EXTRA_URIS, ArrayList(queue))
+                putStringArrayListExtra(EXTRA_TITLES, ArrayList(titles))
+                putStringArrayListExtra(EXTRA_ARTISTS, ArrayList(artists))
+                putExtra(EXTRA_VIDEOS, BooleanArray(videos.size) { videos[it] })
+            }
+        }
+
+    private fun sendProgress() {
         sendBroadcast(
-            Intent(ACTION_STATE).setPackage(packageName)
-                .putExtra("title", title)
-                .putExtra("artist", artist)
-                .putExtra("playing", playing)
-                .putExtra("preparing", preparing)
-                .putExtra("status", status)
-                .putStringArrayListExtra(EXTRA_URIS, ArrayList(queue))
-                .putStringArrayListExtra(EXTRA_TITLES, ArrayList(titles))
-                .putStringArrayListExtra(EXTRA_ARTISTS, ArrayList(artists))
-                .putExtra(EXTRA_INDEX, index)
+            Intent(ACTION_PROGRESS).setPackage(packageName)
+                .putExtra(EXTRA_POSITION, playbackPlayer.currentPosition.coerceAtLeast(0L))
+                .putExtra(EXTRA_DURATION, playbackPlayer.duration.takeIf { it != C.TIME_UNSET }?.coerceAtLeast(0L) ?: 0L)
         )
     }
 
-    private fun persistQueue() {
-        val entries = JSONArray()
-        queue.forEachIndexed { queueIndex, uri ->
-            entries.put(
-                JSONObject()
-                    .put("uri", uri)
-                    .put("title", titles.getOrNull(queueIndex).orEmpty())
-                    .put("artist", artists.getOrNull(queueIndex).orEmpty())
-            )
-        }
-        getSharedPreferences("player", MODE_PRIVATE).edit()
-            .putString("queue", entries.toString())
-            .putInt("queueIndex", index)
-            .apply()
-    }
-
-    private fun restoreQueue() {
-        val state = getSharedPreferences("player", MODE_PRIVATE)
-        val savedEntries = runCatching { JSONArray(state.getString("queue", "[]")) }.getOrNull()
-            ?: return
-        queue.clear()
-        titles.clear()
-        artists.clear()
-        for (entryIndex in 0 until savedEntries.length()) {
-            val entry = savedEntries.optJSONObject(entryIndex) ?: continue
-            val uri = entry.optString("uri").takeIf(String::isNotBlank) ?: continue
-            queue.add(uri)
-            titles.add(entry.optString("title"))
-            artists.add(entry.optString("artist"))
-        }
-        index = state.getInt("queueIndex", 0).coerceIn(0, (queue.size - 1).coerceAtLeast(0))
+    private fun updateProgressTicker() {
+        handler.removeCallbacks(progressTicker)
+        if (playbackPlayer.isPlaying) handler.postDelayed(progressTicker, 500)
     }
 
     private fun command(action: String): PendingIntent = PendingIntent.getService(
@@ -331,16 +391,23 @@ class PlayerService : Service() {
         }
     }
 
+    fun getAudioPlayer(): ExoPlayer = playbackPlayer
+
+    fun currentIsVideo(): Boolean = videos.getOrElse(currentQueueIndex()) { false }
+
+    private fun currentQueueIndex(): Int =
+        playbackPlayer.currentMediaItemIndex.takeIf { it in queue.indices }
+            ?: index.coerceIn(0, (queue.size - 1).coerceAtLeast(0))
+
+    override fun onBind(intent: Intent?): IBinder = binder
+
     override fun onDestroy() {
-        releasePlayer()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            (focusRequest as? AudioFocusRequest)?.let(audioManager::abandonAudioFocusRequest)
-        } else {
-            @Suppress("DEPRECATION")
-            audioManager.abandonAudioFocus(audioFocusListener)
+        handler.removeCallbacks(progressTicker)
+        if (::playbackPlayer.isInitialized) {
+            persistQueue()
+            playbackPlayer.removeListener(playerListener)
+            playbackPlayer.release()
         }
         super.onDestroy()
     }
-
-    override fun onBind(intent: Intent?): IBinder? = null
 }

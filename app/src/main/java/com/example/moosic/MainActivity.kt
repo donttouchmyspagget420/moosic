@@ -22,6 +22,7 @@ import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.PopupMenu
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -55,6 +56,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private val library = mutableListOf<Song>()
+    private val videoLibrary = mutableListOf<Song>()
     private val visibleLibrary = mutableListOf<Song>()
     private val onlineSongs = mutableListOf<Song>()
     private val localResults = mutableListOf<Song>()
@@ -62,14 +64,19 @@ class MainActivity : AppCompatActivity() {
     private lateinit var onlineAdapter: SongAdapter
     private lateinit var localAdapter: SongAdapter
     private lateinit var playlists: PlaylistStore
+    private lateinit var videoPlaylists: PlaylistStore
     private val worker = Executors.newSingleThreadExecutor()
     private var localSearchMode = false
+    private var showingVideos = false
     private var downloadInProgress = false
     private var librarySort = TrackSort.NAME
     private var searchSort = TrackSort.NAME
 
     private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) {
         it?.let(::loadFolder)
+    }
+    private val videoFolderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) {
+        it?.let(::loadVideoFolder)
     }
 
     override fun onCreate(state: Bundle?) {
@@ -100,6 +107,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         playlists = PlaylistStore(this)
+        videoPlaylists = PlaylistStore(this, "video_playlists")
         libraryAdapter = SongAdapter(visibleLibrary, ::playLocal, ::addToPlaylist)
         onlineAdapter = SongAdapter(onlineSongs, ::downloadOnline) {}
         localAdapter = SongAdapter(localResults, ::playFromSearch, ::addToPlaylist)
@@ -112,11 +120,17 @@ class MainActivity : AppCompatActivity() {
             adapter = onlineAdapter
         }
 
-        findViewById<View>(R.id.pickFolder).setOnClickListener { folderPicker.launch(null) }
-        findViewById<View>(R.id.settingsFolder).setOnClickListener { folderPicker.launch(null) }
-        findViewById<View>(R.id.nowPlaying).setOnClickListener {
-            startActivity(Intent(this, NowPlayingActivity::class.java))
+        findViewById<View>(R.id.pickFolder).setOnClickListener {
+            if (showingVideos) videoFolderPicker.launch(null) else folderPicker.launch(null)
         }
+        findViewById<View>(R.id.settingsFolder).setOnClickListener { folderPicker.launch(null) }
+        findViewById<View>(R.id.settingsVideoFolder).setOnClickListener { videoFolderPicker.launch(null) }
+        findViewById<View>(R.id.nowPlaying).setOnClickListener {
+            val video = getSharedPreferences("player", MODE_PRIVATE).getBoolean("isVideo", false)
+            startActivity(Intent(this, if (video) VideoPlayerActivity::class.java else NowPlayingActivity::class.java))
+        }
+        findViewById<View>(R.id.libraryMusicTab).setOnClickListener { showLibraryType(videos = false) }
+        findViewById<View>(R.id.libraryVideoTab).setOnClickListener { showLibraryType(videos = true) }
         findViewById<View>(R.id.bnavLibrary).setOnClickListener { showPanel(R.id.libraryPanel) }
         findViewById<View>(R.id.bnavSearch).setOnClickListener { showPanel(R.id.searchPanel) }
         findViewById<View>(R.id.bnavSettings).setOnClickListener { showPanel(R.id.settingsPanel) }
@@ -163,9 +177,13 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.next).setOnClickListener { command(PlayerService.ACTION_NEXT) }
 
         setSearchMode(local = true)
+        showLibraryType(getSharedPreferences("library", MODE_PRIVATE).getBoolean("videos_tab", false))
         showPanel(R.id.libraryPanel)
         getSharedPreferences("library", MODE_PRIVATE).getString("tree", null)?.let {
             loadFolder(Uri.parse(it))
+        }
+        getSharedPreferences("video_library", MODE_PRIVATE).getString("tree", null)?.let {
+            loadVideoFolder(Uri.parse(it))
         }
     }
 
@@ -185,6 +203,54 @@ class MainActivity : AppCompatActivity() {
             button.setTextColor(color)
             button.compoundDrawableTintList = ColorStateList.valueOf(color)
         }
+    }
+
+    private fun showLibraryType(videos: Boolean) {
+        showingVideos = videos
+        getSharedPreferences("library", MODE_PRIVATE).edit().putBoolean("videos_tab", videos).apply()
+        val selected = resources.getColor(R.color.text_primary, theme)
+        val unselected = resources.getColor(R.color.text_muted, theme)
+        findViewById<TextView>(R.id.libraryMusicTab).apply {
+            setBackgroundResource(if (videos) R.drawable.round_surface else R.drawable.round_purple)
+            setTextColor(if (videos) unselected else selected)
+        }
+        findViewById<TextView>(R.id.libraryVideoTab).apply {
+            setBackgroundResource(if (videos) R.drawable.round_purple else R.drawable.round_surface)
+            setTextColor(if (videos) selected else unselected)
+        }
+
+        val folderPreferences = if (videos) "video_library" else "library"
+        val folder = getSharedPreferences(folderPreferences, MODE_PRIVATE).getString("tree", null)
+        val items = if (videos) videoLibrary else library
+        visibleLibrary.clear()
+        visibleLibrary.addAll(items)
+        sortSongs(visibleLibrary, librarySort)
+        libraryAdapter.notifyDataSetChanged()
+
+        findViewById<TextView>(R.id.libraryTitle).text = if (videos) "Your videos" else "Your library"
+        findViewById<TextView>(R.id.librarySubtitle).text = when {
+            folder == null -> if (videos) "Choose a folder to find your videos" else "Choose a folder to find your music"
+            videos -> if (items.isEmpty()) "No videos found in this folder" else "${items.size} videos ready to play"
+            else -> if (items.isEmpty()) "No tracks found in this folder" else "${items.size} tracks ready to play"
+        }
+        findViewById<View>(R.id.pickFolder).contentDescription =
+            if (videos) "Choose video folder" else "Choose music folder"
+        findViewById<TextView>(R.id.shuffle).text = if (videos) "Shuffle videos" else "Shuffle play"
+        findViewById<ImageView>(R.id.libraryEmptyIcon).setImageResource(
+            if (videos) android.R.drawable.ic_media_play else R.drawable.ic_music_logo
+        )
+        findViewById<TextView>(R.id.libraryEmptyTitle).text = when {
+            folder == null && videos -> "Make room for videos"
+            folder == null -> "Make room for the music"
+            videos -> "No videos in this folder"
+            else -> "No tracks in this folder"
+        }
+        findViewById<TextView>(R.id.libraryEmptyDescription).text = if (videos) {
+            "Choose a video folder and moosic will build your library here."
+        } else {
+            "Pick a folder on your device and moosic will build your library here."
+        }
+        findViewById<View>(R.id.libraryEmpty).visibility = if (visibleLibrary.isEmpty()) View.VISIBLE else View.GONE
     }
 
     private fun setSearchMode(local: Boolean) {
@@ -279,24 +345,37 @@ class MainActivity : AppCompatActivity() {
                 Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             )
         }
-        findViewById<TextView>(R.id.librarySubtitle).text = "Scanning your folder…"
+        if (!showingVideos) findViewById<TextView>(R.id.librarySubtitle).text = "Scanning your folder…"
         worker.execute {
             val found = runCatching { LibraryScanner.scan(contentResolver, uri) }.getOrDefault(emptyList())
             runOnUiThread {
                 library.clear()
                 library.addAll(found)
-                visibleLibrary.clear()
-                visibleLibrary.addAll(found)
-                applyLibrarySort()
-                libraryAdapter.notifyDataSetChanged()
-                findViewById<View>(R.id.libraryEmpty).visibility = if (found.isEmpty()) View.VISIBLE else View.GONE
                 getSharedPreferences("library", MODE_PRIVATE).edit().putString("tree", uri.toString()).apply()
-                findViewById<TextView>(R.id.librarySubtitle).text =
-                    if (found.isEmpty()) "No tracks found in this folder" else "${found.size} tracks ready to play"
+                if (!showingVideos) showLibraryType(videos = false)
                 if (localSearchMode) {
                     val query = findViewById<EditText>(R.id.search).text.toString()
                     searchLocal(query)
                 }
+            }
+        }
+    }
+
+    private fun loadVideoFolder(uri: Uri) {
+        runCatching {
+            contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+        }
+        if (showingVideos) findViewById<TextView>(R.id.librarySubtitle).text = "Scanning your video folder…"
+        worker.execute {
+            val found = runCatching { LibraryScanner.scanVideos(contentResolver, uri) }.getOrDefault(emptyList())
+            runOnUiThread {
+                videoLibrary.clear()
+                videoLibrary.addAll(found)
+                getSharedPreferences("video_library", MODE_PRIVATE).edit().putString("tree", uri.toString()).apply()
+                if (showingVideos) showLibraryType(videos = true)
             }
         }
     }
@@ -319,10 +398,12 @@ class MainActivity : AppCompatActivity() {
             .putStringArrayListExtra(PlayerService.EXTRA_URIS, ArrayList(queue.map { it.uri.toString() }))
             .putStringArrayListExtra(PlayerService.EXTRA_TITLES, ArrayList(queue.map { it.title }))
             .putStringArrayListExtra(PlayerService.EXTRA_ARTISTS, ArrayList(queue.map { it.artist }))
+            .putExtra(PlayerService.EXTRA_VIDEOS, BooleanArray(queue.size) { queue[it].isVideo })
             .putExtra(PlayerService.EXTRA_INDEX, at)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
         findViewById<TextView>(R.id.nowTitle).text = song.title
         findViewById<TextView>(R.id.nowArtist).text = "Loading…"
+        if (song.isVideo) startActivity(Intent(this, VideoPlayerActivity::class.java))
     }
 
     private fun shuffle() {
@@ -485,10 +566,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun addToPlaylist(song: Song) {
         val input = EditText(this).apply { hint = "Playlist name" }
+        val store = if (song.isVideo) videoPlaylists else playlists
         AlertDialog.Builder(this)
             .setTitle(song.title)
             .setView(input)
-            .setPositiveButton("Add to playlist") { _, _ -> playlists.add(input.text.toString(), song) }
+            .setPositiveButton("Add to playlist") { _, _ -> store.add(input.text.toString(), song) }
             .setNeutralButton("Delete track") { _, _ -> deleteTrack(song) }
             .setNegativeButton("Cancel", null)
             .show()
@@ -505,6 +587,7 @@ class MainActivity : AppCompatActivity() {
                     runOnUiThread {
                         if (deleted) {
                             library.remove(song)
+                            videoLibrary.remove(song)
                             visibleLibrary.remove(song)
                             localResults.remove(song)
                             libraryAdapter.notifyDataSetChanged()
@@ -523,7 +606,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showPlaylistPicker() {
-        val names = playlists.names().sortedBy { it.lowercase(java.util.Locale.ROOT) }
+        val store = if (showingVideos) videoPlaylists else playlists
+        val source = if (showingVideos) videoLibrary else library
+        val names = store.names().sortedBy { it.lowercase(java.util.Locale.ROOT) }
         if (names.isEmpty()) {
             Toast.makeText(this, "Long press a track to make a playlist", Toast.LENGTH_LONG).show()
             return
@@ -531,12 +616,13 @@ class MainActivity : AppCompatActivity() {
         AlertDialog.Builder(this)
             .setTitle("Playlists")
             .setItems(names.toTypedArray()) { _, index ->
-                val tracks = playlists.songs(names[index], library)
+                val tracks = store.songs(names[index], source)
                 visibleLibrary.clear()
                 visibleLibrary.addAll(tracks)
                 applyLibrarySort()
                 findViewById<View>(R.id.libraryEmpty).visibility = if (tracks.isEmpty()) View.VISIBLE else View.GONE
-                findViewById<TextView>(R.id.librarySubtitle).text = "${names[index]} · ${tracks.size} tracks"
+                val type = if (showingVideos) "videos" else "tracks"
+                findViewById<TextView>(R.id.librarySubtitle).text = "${names[index]} · ${tracks.size} $type"
             }
             .show()
     }
@@ -632,7 +718,15 @@ private class SongAdapter(
         val artistStart = song.title.length + 1
         label.setSpan(ForegroundColorSpan(holder.itemView.resources.getColor(R.color.text_muted, null)), artistStart, label.length, 0)
         label.setSpan(RelativeSizeSpan(0.84f), artistStart, label.length, 0)
-        (holder.itemView as TextView).text = label
+        (holder.itemView as TextView).apply {
+            text = label
+            setCompoundDrawablesWithIntrinsicBounds(
+                if (song.isVideo) android.R.drawable.ic_media_play else R.drawable.ic_music_logo,
+                0,
+                0,
+                0
+            )
+        }
         holder.itemView.setOnClickListener { click(song) }
         holder.itemView.setOnLongClickListener { hold(song); true }
     }

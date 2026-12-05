@@ -68,6 +68,7 @@ class MainActivity : AppCompatActivity() {
     private var localSearchMode = false
     private var videoSearchMode = false
     private var showingVideos = false
+    private var currentPlaylistName: String? = null
     private var downloadInProgress = false
     private var librarySort = TrackSort.NAME
     private var searchSort = TrackSort.NAME
@@ -208,6 +209,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showLibraryType(videos: Boolean) {
         showingVideos = videos
+        currentPlaylistName = null
         getSharedPreferences("library", MODE_PRIVATE).edit().putBoolean("videos_tab", videos).apply()
         val selected = resources.getColor(R.color.text_primary, theme)
         val unselected = resources.getColor(R.color.text_muted, theme)
@@ -234,6 +236,7 @@ class MainActivity : AppCompatActivity() {
             videos -> if (items.isEmpty()) "No videos found in this folder" else "${items.size} videos ready to play"
             else -> if (items.isEmpty()) "No tracks found in this folder" else "${items.size} tracks ready to play"
         }
+        if (folder != null && items.isNotEmpty()) updateLibrarySubtitle()
         findViewById<View>(R.id.pickFolder).contentDescription =
             if (videos) "Choose video folder" else "Choose music folder"
         findViewById<TextView>(R.id.shuffle).text = if (videos) "Shuffle videos" else "Shuffle play"
@@ -640,6 +643,7 @@ class MainActivity : AppCompatActivity() {
                             localAdapter.notifyDataSetChanged()
                             findViewById<View>(R.id.libraryEmpty).visibility =
                                 if (visibleLibrary.isEmpty()) View.VISIBLE else View.GONE
+                            updateLibrarySubtitle()
                             Toast.makeText(this, "Track deleted", Toast.LENGTH_SHORT).show()
                         } else {
                             Toast.makeText(this, "Could not delete this track", Toast.LENGTH_LONG).show()
@@ -663,14 +667,40 @@ class MainActivity : AppCompatActivity() {
             .setTitle("Playlists")
             .setItems(names.toTypedArray()) { _, index ->
                 val tracks = store.songs(names[index], source)
+                currentPlaylistName = names[index]
                 visibleLibrary.clear()
                 visibleLibrary.addAll(tracks)
                 applyLibrarySort()
                 findViewById<View>(R.id.libraryEmpty).visibility = if (tracks.isEmpty()) View.VISIBLE else View.GONE
-                val type = if (showingVideos) "videos" else "tracks"
-                findViewById<TextView>(R.id.librarySubtitle).text = "${names[index]} · ${tracks.size} $type"
+                updateLibrarySubtitle()
             }
             .show()
+    }
+
+    private fun updateLibrarySubtitle() {
+        val type = if (showingVideos) "videos" else "tracks"
+        val playlistName = currentPlaylistName
+        val summary = if (playlistName != null) {
+            "$playlistName · ${visibleLibrary.size} $type"
+        } else {
+            "${visibleLibrary.size} ${if (showingVideos) "videos" else "tracks"} ready to play"
+        }
+        val totalDuration = visibleLibrary.sumOf { it.duration.coerceAtLeast(0L) }
+        val durationText = if (totalDuration > 0L) "${formatTotalDuration(totalDuration)} total" else null
+        findViewById<TextView>(R.id.librarySubtitle).text = listOfNotNull(summary, durationText).joinToString(" · ")
+    }
+
+    private fun formatTotalDuration(milliseconds: Long): String {
+        val totalSeconds = milliseconds / 1000L
+        val hours = totalSeconds / 3600L
+        val minutes = (totalSeconds % 3600L) / 60L
+        val seconds = totalSeconds % 60L
+        return when {
+            hours > 0L && minutes > 0L -> "${hours}h ${minutes}m"
+            hours > 0L -> "${hours}h"
+            minutes > 0L -> "${minutes}m"
+            else -> "${seconds}s"
+        }
     }
 
     private fun command(action: String) {

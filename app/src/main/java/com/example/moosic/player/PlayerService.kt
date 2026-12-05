@@ -255,12 +255,7 @@ class PlayerService : Service() {
             .build()
     }
 
-    private fun moveEntry(values: ArrayList<String>, from: Int, to: Int) {
-        val value = values.removeAt(from)
-        values.add(to, value)
-    }
-
-    private fun moveEntry(values: ArrayList<Boolean>, from: Int, to: Int) {
+    private fun <T> moveEntry(values: ArrayList<T>, from: Int, to: Int) {
         val value = values.removeAt(from)
         values.add(to, value)
     }

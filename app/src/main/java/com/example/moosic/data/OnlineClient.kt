@@ -7,6 +7,10 @@ import android.util.Log
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import java.io.File
+import java.text.ParsePosition
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 import java.util.UUID
 import org.json.JSONObject
 
@@ -24,6 +28,10 @@ object OnlineClient {
     private const val TAG = "OnlineClient"
     private const val UPDATE_PREFERENCES = "youtubedl-android"
     private const val UPDATE_VERSION_KEY = "dlpVersion"
+    private const val UPDATE_ATTEMPT_KEY = "dlpLastUpdateAttempt"
+    private const val UPDATE_CHECK_INTERVAL_MS = 24L * 60L * 60L * 1000L
+    private const val MAX_RUNTIME_AGE_DAYS = 90L
+    private const val MILLIS_PER_DAY = 24L * 60L * 60L * 1000L
     private val youtubeDlLock = Any()
     private var runtimeReady = false
 
@@ -117,40 +125,81 @@ object OnlineClient {
         val appContext = context.applicationContext
         val installedVersion = readRuntimeVersion()
         val storedVersion = YoutubeDL.getInstance().version(appContext)
+        val updatePreferences = appContext.getSharedPreferences(UPDATE_PREFERENCES, Context.MODE_PRIVATE)
 
-        // The updater trusts this preference. Repair it if app data was restored without the binary.
-        if (storedVersion != null && storedVersion != installedVersion) {
-            val repaired = appContext.getSharedPreferences(UPDATE_PREFERENCES, Context.MODE_PRIVATE)
+        // The updater trusts this preference. Reconcile it with the actual bundled/installed binary.
+        if (storedVersion != installedVersion) {
+            val repaired = updatePreferences
                 .edit()
                 .putString(UPDATE_VERSION_KEY, installedVersion)
                 .commit()
             check(repaired) { "Could not refresh the saved yt-dlp version" }
         }
 
-        var lastError: Exception? = null
-        repeat(2) {
-            try {
-                val status = YoutubeDL.getInstance().updateYoutubeDL(
-                    appContext,
-                    YoutubeDL.UpdateChannel.STABLE
-                )
-                val updatedVersion = readRuntimeVersion()
-                val recordedVersion = YoutubeDL.getInstance().version(appContext)
-                check(updatedVersion == recordedVersion) {
-                    "yt-dlp update did not replace the installed $installedVersion runtime"
-                }
-                runtimeReady = true
-                Log.i(TAG, "yt-dlp stable update check finished: $status ($updatedVersion)")
-                return
-            } catch (error: Exception) {
-                lastError = error
-            }
+        val now = System.currentTimeMillis()
+        val ageDays = runtimeAgeDays(installedVersion)
+        val runtimeIsRecent = ageDays != null && ageDays <= MAX_RUNTIME_AGE_DAYS
+        val lastAttempt = updatePreferences.getLong(UPDATE_ATTEMPT_KEY, 0L)
+        if (runtimeIsRecent && now >= lastAttempt && now - lastAttempt < UPDATE_CHECK_INTERVAL_MS) {
+            runtimeReady = true
+            Log.i(TAG, "Skipping yt-dlp update check; $installedVersion was checked within the last 24 hours")
+            return
         }
 
-        val message = "Could not update yt-dlp from $installedVersion. Check your connection and retry. " +
-            (lastError?.message ?: "Unknown update error")
-        Log.e(TAG, message, lastError)
-        throw IllegalStateException(message, lastError)
+        updatePreferences.edit().putLong(UPDATE_ATTEMPT_KEY, now).apply()
+        try {
+            val status = YoutubeDL.getInstance().updateYoutubeDL(
+                appContext,
+                YoutubeDL.UpdateChannel.STABLE
+            )
+            val updatedVersion = readRuntimeVersion()
+            val recordedVersion = YoutubeDL.getInstance().version(appContext)
+            check(updatedVersion == recordedVersion) {
+                "yt-dlp update did not replace the installed $installedVersion runtime"
+            }
+            runtimeReady = true
+            Log.i(TAG, "yt-dlp stable update check finished: $status ($updatedVersion)")
+        } catch (error: Exception) {
+            if (runtimeIsRecent) {
+                runtimeReady = true
+                Log.w(
+                    TAG,
+                    "yt-dlp update check failed; continuing with recent runtime $installedVersion " +
+                        "($ageDays days old): ${describeError(error)}",
+                    error
+                )
+                return
+            }
+
+            val ageDescription = ageDays?.let { "$it days old" } ?: "age could not be determined"
+            val message = "Could not update yt-dlp from $installedVersion; the installed runtime is " +
+                "$ageDescription (maximum allowed is $MAX_RUNTIME_AGE_DAYS days). ${describeError(error)}"
+            Log.e(TAG, message, error)
+            throw IllegalStateException(message, error)
+        }
+    }
+
+    private fun runtimeAgeDays(version: String): Long? {
+        val dateText = Regex("^\\d{4}\\.\\d{2}\\.\\d{2}").find(version)?.value ?: return null
+        val parser = SimpleDateFormat("yyyy.MM.dd", Locale.US).apply {
+            isLenient = false
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        val position = ParsePosition(0)
+        val releaseDate = parser.parse(dateText, position)?.time ?: return null
+        if (position.index != dateText.length) return null
+        return ((System.currentTimeMillis() - releaseDate).coerceAtLeast(0L) / MILLIS_PER_DAY)
+    }
+
+    private fun describeError(error: Throwable): String {
+        val messages = mutableListOf<String>()
+        val seen = mutableSetOf<Throwable>()
+        var current: Throwable? = error
+        while (current != null && seen.add(current)) {
+            current.message?.takeIf(String::isNotBlank)?.let { messages.add(it) }
+            current = current.cause
+        }
+        return messages.distinct().joinToString(" → ").ifBlank { error.javaClass.simpleName }
     }
 
     private fun readRuntimeVersion(): String {

@@ -1,4 +1,4 @@
-# moosic
+# moosic - the everything app
 
 Dark, local-first Android music player written in Kotlin. It plays folders selected by the user, maintains a persistent queue, and uses a foreground media service so music continues while the app is in the background.
 

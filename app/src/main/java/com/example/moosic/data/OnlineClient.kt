@@ -50,7 +50,11 @@ object OnlineClient {
                 "https://music.youtube.com/search?q=${Uri.encode(query.trim())}#songs"
             }
             val request = YoutubeDLRequest(searchUrl)
+                .addOption("--flat-playlist")
                 .addOption("--playlist-end", "10")
+                .addOption("--socket-timeout", "10")
+                .addOption("--retries", "1")
+                .addOption("--extractor-retries", "1")
                 .addOption("--dump-json")
             val output = YoutubeDL.getInstance().execute(request).out
 

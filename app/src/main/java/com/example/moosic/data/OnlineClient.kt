@@ -49,12 +49,15 @@ object OnlineClient {
             } else {
                 "https://music.youtube.com/search?q=${Uri.encode(query.trim())}#songs"
             }
+            val musicOnly = !includeNonMusic && !videosOnly
             val request = YoutubeDLRequest(searchUrl)
-                .addOption("--flat-playlist")
+            if (!musicOnly) request.addOption("--flat-playlist")
+            request
                 .addOption("--playlist-end", "10")
                 .addOption("--socket-timeout", "10")
                 .addOption("--retries", "1")
                 .addOption("--extractor-retries", "1")
+                .addOption("--no-check-formats")
                 .addOption("--dump-json")
             val output = YoutubeDL.getInstance().execute(request).out
 
@@ -67,10 +70,9 @@ object OnlineClient {
                         OnlineTrack(
                             id = id,
                             title = json.optString("title", "Unknown title"),
-                            channel = json.optString("uploader", json.optString("channel", "YouTube")),
+                            channel = trackAuthor(json, preferMusicArtist = musicOnly),
                             url = url,
-                            durationMillis = (json.optDouble("duration", 0.0).takeIf { it.isFinite() && it > 0 }
-                                ?.times(1000)?.toLong()) ?: 0L,
+                            durationMillis = durationMillis(json),
                             sizeBytes = approximateFileSize(json, videoDownload = videosOnly),
                             thumbnailUrl = thumbnailUrl(json, id)
                         )
@@ -176,6 +178,46 @@ object OnlineClient {
         "avi" -> "video/x-msvideo"
         "3gp" -> "video/3gpp"
         else -> "video/mp4"
+    }
+
+    private fun trackAuthor(info: JSONObject, preferMusicArtist: Boolean): String {
+        val keys = if (preferMusicArtist) {
+            listOf("artist", "artists", "channel", "uploader", "creator", "creators")
+        } else {
+            listOf("channel", "uploader", "creator", "creators", "artist", "artists")
+        }
+        return keys.firstNotNullOfOrNull { key -> metadataText(info.opt(key)) } ?: "YouTube"
+    }
+
+    private fun metadataText(value: Any?): String? = when (value) {
+        is String -> value.trim().takeIf { it.isNotEmpty() && it != "null" }
+        is org.json.JSONArray -> (0 until value.length())
+            .mapNotNull { index -> metadataText(value.opt(index)) }
+            .joinToString(", ")
+            .takeIf(String::isNotBlank)
+        is JSONObject -> sequenceOf("name", "text")
+            .mapNotNull { key -> value.optString(key).takeIf { it.isNotBlank() && it != "null" } }
+            .firstOrNull()
+        else -> null
+    }
+
+    private fun durationMillis(info: JSONObject): Long {
+        val numericSeconds = sequenceOf("duration", "durationSeconds", "lengthSeconds")
+            .mapNotNull { key -> info.optDouble(key, Double.NaN).takeIf { it.isFinite() && it > 0.0 } }
+            .firstOrNull()
+        val seconds = numericSeconds ?: sequenceOf("duration_string", "durationString")
+            .mapNotNull { key -> parseDurationSeconds(info.optString(key)) }
+            .firstOrNull()
+            ?: return 0L
+        return (seconds * 1000.0).toLong()
+    }
+
+    private fun parseDurationSeconds(value: String): Double? {
+        val parts = value.trim().split(':')
+        if (parts.size !in 2..3) return null
+        val values = parts.map { it.toDoubleOrNull() ?: return null }
+        if (values.any { it < 0.0 || !it.isFinite() }) return null
+        return values.fold(0.0) { total, part -> total * 60.0 + part }
     }
 
     private fun approximateFileSize(info: JSONObject, videoDownload: Boolean): Long {

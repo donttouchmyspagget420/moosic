@@ -10,5 +10,6 @@ data class Song(
     val sizeBytes: Long = 0,
     val isVideo: Boolean = false,
     val thumbnailUrl: String? = null,
-    val sizeIsApproximate: Boolean = false
+    val sizeIsApproximate: Boolean = false,
+    val showSize: Boolean = true
 )

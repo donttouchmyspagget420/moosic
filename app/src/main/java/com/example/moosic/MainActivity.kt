@@ -468,7 +468,8 @@ class MainActivity : AppCompatActivity() {
                             sizeBytes = it.sizeBytes,
                             isVideo = videos,
                             thumbnailUrl = it.thumbnailUrl,
-                            sizeIsApproximate = it.sizeBytes > 0L
+                            sizeIsApproximate = it.sizeBytes > 0L,
+                            showSize = videos || includeNonMusic
                         )
                     })
                     sortSongs(onlineSongs, searchSort)
@@ -804,7 +805,7 @@ private class SongAdapter(
         val size = song.sizeBytes.takeIf { it > 0L }?.let {
             "${if (song.sizeIsApproximate) "~" else ""}${formatSize(it)}"
         } ?: "Size unavailable"
-        holder.metadata.text = "$duration · $size"
+        holder.metadata.text = if (song.showSize) "$duration · $size" else duration
         holder.thumbnail.contentDescription = if (song.thumbnailUrl.isNullOrBlank()) null else "${song.title} preview"
         ThumbnailLoader.bind(
             holder.thumbnail,
